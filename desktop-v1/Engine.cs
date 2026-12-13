@@ -9,7 +9,8 @@ namespace G7Pro;
 internal sealed record Telemetry(string Message, int Stage = 0, bool Running = false, bool Live = false,
     bool Fresh = false, double Angle = 0, byte Throttle = 0, byte Brake = 0, double InputRate = 0,
     double OutputRate = 0, string Game = "", string Foreground = "", long FrameAt = 0,
-    bool Recenter = false, bool ResumePending = false);
+    bool Recenter = false, bool ResumePending = false, uint Buttons = 0,
+    bool MotionReady = false, bool PadReady = false, bool Ambiguous = false);
 
 internal sealed record StopReport(bool Neutral, bool Service, bool Released, string Detail)
 {
@@ -90,7 +91,8 @@ internal sealed class Engine
             motion = source;
             motion.Open(token);
 
-            var session = new DriveSession();
+            var phone = motion as PhoneInput;
+            var session = new DriveSession(phone != null);
             var foreground = new Foreground();
             Func<string> foregroundExecutable = foreground.Executable;
             var inputRate = new Rate();
@@ -121,15 +123,16 @@ internal sealed class Engine
                 bool newSample = false;
                 if (!motion.Drain(frame =>
                 {
-                    if (session.Accept(frame, wasLive))
+                    if (phone != null ? session.AcceptPhone(phone.Current) : session.Accept(frame, wasLive))
                     {
                         newSample = true;
                         inputRate.Add();
                     }
                 }))
                 {
-                    Diagnostics.Write("motion overflow or buffer discontinuity");
-                    session.Lost("体感数据积压，方向盘已回中。");
+                    Diagnostics.Write(phone == null ? "motion overflow or buffer discontinuity" : "phone session changed, manual center required");
+                    if (phone != null) session.PhoneInterrupted();
+                    else session.Lost("体感数据积压，方向盘已回中。");
                 }
                 bool connected = mixer.Read(Stopwatch.GetTimestamp(), out var pad, out bool ambiguous);
                 now = Stopwatch.GetTimestamp();
@@ -140,6 +143,7 @@ internal sealed class Engine
                     Diagnostics.Write($"input ready={fresh} motionAgeMs={age:F0} pad={connected} ambiguous={ambiguous} stage={session.Stage}");
                     wasFresh = fresh;
                 }
+                if (phone?.TakeCenter() == true) session.Center(fresh, pad);
                 while (requests.TryDequeue(out string request))
                 {
                     if (request == "calibrate") session.StartCalibration(now, fresh);
@@ -192,8 +196,8 @@ internal sealed class Engine
                 double inputHz = inputRate.Measure(now);
                 double outputHz = outputRate.Measure(now);
                 Publish(new Telemetry(session.Message, session.Stage, true, live, fresh, session.Angle,
-                    pad.Throttle, pad.Brake, fresh ? inputHz : 0, live ? outputHz : 0, nextId, name, session.Latest.At,
-                    session.Recenter, session.ResumePending));
+                    pad.Throttle, pad.Brake, session.IsFresh(now) ? inputHz : 0, live ? outputHz : 0, nextId, name, session.Latest.At,
+                    session.Recenter, session.ResumePending, pad.Buttons, session.IsFresh(now), connected && !ambiguous, ambiguous));
                 token.WaitHandle.WaitOne(2);
             }
         }
@@ -262,7 +266,29 @@ internal sealed class DriveSession
     internal Frame Latest { get; private set; }
     internal int Stage { get; private set; }
     internal string Message { get; private set; } = "手柄可用后，先做手持校准。";
-    internal double Angle => steering?.Centered == true ? steering.Angle : 0;
+    private readonly PhoneWheel phoneWheel;
+    internal DriveSession(bool usePhone = false)
+    {
+        if (!usePhone) return;
+        phoneWheel = new PhoneWheel();
+        Stage = 3;
+        Recenter = true;
+        Message = "等待手机。连接后请摆正停稳，松开扳机并回中。";
+    }
+    internal double Angle => phoneWheel?.Angle ?? (steering?.Centered == true ? steering.Angle : 0);
+    internal bool AcceptPhone(PhoneSample sample)
+    {
+        if (phoneWheel == null || !sample.Valid || sample.At <= Latest.At) return false;
+        if (Latest.At != 0 && Frame.Seconds(sample.At, Latest.At) >= Steering.Timeout) PhoneInterrupted();
+        Latest = sample.Frame;
+        phoneWheel.Update(sample);
+        return true;
+    }
+    internal void PhoneInterrupted()
+    {
+        Latest = default;
+        Lost("手机数据中断，已回中。恢复后需手动回中。");
+    }
     private readonly List<Frame> still = [];
     private readonly List<Frame> turn = [];
     private readonly LiveGate gate = new();
@@ -293,6 +319,11 @@ internal sealed class DriveSession
     private void MotionGap(double gap, bool wasLive)
     {
         if (Stage != 4) return;
+        if (phoneWheel != null)
+        {
+            Lost("手机数据超时，方向盘已回中。请重新摆正并回中。");
+            return;
+        }
         if (wasLive || gap > StandbyTimeout || Math.Abs(Angle) >= 180)
         {
             Lost($"体感数据中断 {gap * 1000:F0} 毫秒，方向盘已回中。");
@@ -352,18 +383,19 @@ internal sealed class DriveSession
                 $"手柄按键已恢复（{BriefPauseMs} 毫秒）。摆正手柄、松开按键和扳机后续用。";
         }
         if (connected) lastGoodPad = now;
-        return motion && connected;
+        return motion && connected && !ambiguous;
     }
 
     private static bool InputsReleased(Pad pad) => pad.Throttle <= 3 && pad.Brake <= 3 && pad.Buttons == 0;
 
-    internal bool MaySend(bool fresh, Pad pad) => gate.Check(Stage == 4 && steering?.Centered == true && !ResumePending,
+    internal bool MaySend(bool fresh, Pad pad) => gate.Check(Stage == 4 && (phoneWheel?.Centered ?? steering?.Centered) == true && !ResumePending,
         fresh, fresh ? 0 : Steering.Timeout, pad.Throttle, pad.Brake);
 
     internal void ResetGate() => gate.Reset();
 
     internal void StartCalibration(long now, bool fresh)
     {
+        if (phoneWheel != null) return;
         if (!fresh) { Message = "请先等到手柄送来体感数据。"; return; }
         still.Clear();
         turn.Clear();
@@ -406,7 +438,12 @@ internal sealed class DriveSession
 
     internal void Center(bool fresh, Pad pad)
     {
-        if (!fresh || steering is null || pad.Throttle > 3 || pad.Brake > 3 || !steering.Center(Latest))
+        if (phoneWheel != null)
+        {
+            if (!fresh || !InputsReleased(pad) || !phoneWheel.Center())
+            { Message = "请将手机屏幕朝向自己，摆正静止半秒，松开扳机和按键再回中。"; return; }
+        }
+        else if (!fresh || steering is null || pad.Throttle > 3 || pad.Brake > 3 || !steering.Center(Latest))
         { if (!Recenter) Message = "请先完成校准，再停稳并松开两个扳机。"; return; }
         Stage = 4;
         Recenter = ResumePending = waitingForMotionCenter = false;
@@ -418,8 +455,9 @@ internal sealed class DriveSession
     {
         if (Stage == 0) return;
         steering?.Invalidate();
-        Stage = steering is null ? 0 : 3;
-        Recenter = steering is not null;
+        phoneWheel?.Invalidate();
+        Stage = steering is null && phoneWheel is null ? 0 : 3;
+        Recenter = Stage == 3;
         ResumePending = waitingForMotionCenter = false;
         gate.Reset();
         Message = message;

@@ -6,13 +6,14 @@ namespace G7Pro;
 
 // 多源输入的四个通道。转向、踏板、按键各自可以换来源，最后由 InputMixer 拼成一份手柄快照，
 // 交给 DriveSession 做校准、断流保护和接通门槛。仪表盘只读状态，不参与输出，第 1 阶段接入。
-// 第 0 阶段只有 G7 Pro 这一套来源，行为与 V1.3.1 保持一致。
+// 默认仍为 G7 Pro 全套；手机仅在显式配对时启用。
 internal sealed record ChannelSetup(
     string Steering = ChannelSetup.G7ProMotion,
     string Pedals = ChannelSetup.XInputTriggers,
     string Buttons = ChannelSetup.XInputButtons,
-    bool Dashboard = false)
+    bool Dashboard = false, PhoneInput Phone = null)
 {
+    internal const string PhoneMotion = "phone-imu";
     internal const string G7ProMotion = "g7pro-imu";
     internal const string XInputTriggers = "xinput-triggers";
     internal const string XInputButtons = "xinput-buttons";
@@ -94,6 +95,7 @@ internal static class Channels
         };
         IMotionSource motion = setup.Steering switch
         {
+            ChannelSetup.PhoneMotion when setup.Phone != null => setup.Phone,
             ChannelSetup.G7ProMotion => new G7ProMotionSource(wireless),
             _ => throw new UserIssue($"不认识的转向来源：{setup.Steering}。")
         };

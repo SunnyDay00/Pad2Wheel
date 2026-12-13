@@ -1,0 +1,115 @@
+using System.Net;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Security.Cryptography;
+using G7Probe;
+
+namespace G7Probe
+{
+    internal static class Install { public static string Root => throw new NotSupportedException(); }
+}
+namespace G7Pro
+{
+    // Never call Windows hardware or modify a real installation in these tests.
+    internal static class GameConfig { internal static IEnumerable<string> SteamRoots() => throw new NotSupportedException(); }
+    internal static class ServiceAccess { internal static void Run(params string[] args) => throw new NotSupportedException(); }
+    internal static class Diagnostics { internal static void Write(string text, Exception error = null) { } }
+
+    internal static partial class Verification
+    {
+        private static void Require(bool ok, string label)
+        {
+            if (!ok) throw new InvalidOperationException(label);
+        }
+        static async Task Main()
+        {
+            List<string> proof = [];
+            TestMotion(proof);
+            TestShutdown(proof);
+            TestChannels(proof);
+            TestPhone(proof);
+            foreach (var line in proof) Console.WriteLine(line);
+            await Handshake(true);
+            await Handshake(false);
+            Console.WriteLine("PASS: HTTPS, WSS, same-origin, pairing, replay/timeout, steering and independent dashboard.");
+        }
+
+        static async Task Handshake(bool steering)
+        {
+            int centered = 0;
+            var host = new PhoneHost(new("test", IPAddress.Loopback, 8), steering,
+                () => new Telemetry("fixture", 4, true, true, true, -450, 200, 15, 61), () => centered++);
+            using var deadline = new CancellationTokenSource(12000);
+            var ct = deadline.Token;
+            await host.StartAsync();
+            try
+            {
+                using var http = new HttpClient(new HttpClientHandler
+                {
+                    UseProxy = false, ServerCertificateCustomValidationCallback = (_, c, _, _) =>
+                        c.GetCertHashString(HashAlgorithmName.SHA256) == host.Fingerprint
+                });
+                var page = await http.GetStringAsync(host.Origin, ct);
+                Require(page.Contains(steering ? "const needsMotion=true;" : "const needsMotion=false;"), "only steering requests motion access");
+                Require(page.Contains("devicemotion") && !page.Contains(host.PairCode) &&
+                    !page.Contains(host.Link.Split('#')[1]), "unauthenticated document contains no key");
+                async Task<ClientWebSocket> Connect(string code, bool correct = true)
+                {
+                    var socket = new ClientWebSocket();
+                    socket.Options.Proxy = null;
+                    socket.Options.SetRequestHeader("Origin", correct ? host.Origin : "https://example.invalid");
+                    socket.Options.RemoteCertificateValidationCallback = (_, c, _, _) =>
+                        c.GetCertHashString(HashAlgorithmName.SHA256) == host.Fingerprint;
+                    await socket.ConnectAsync(new Uri(host.Origin.Replace("https:", "wss:") + "/wheel"), ct);
+                    await socket.SendAsync(Encoding.UTF8.GetBytes(code), WebSocketMessageType.Text, true, ct);
+                    return socket;
+                }
+                async Task<string> Read(ClientWebSocket s)
+                {
+                    byte[] buf = new byte[2048];
+                    var frame = await s.ReceiveAsync(buf.AsMemory(), ct);
+                    return frame.MessageType == WebSocketMessageType.Close ? "" : Encoding.UTF8.GetString(buf, 0, frame.Count);
+                }
+                bool refused = false;
+                try { using var foreign = await Connect(host.PairCode, false); }
+                catch (WebSocketException) { refused = true; }
+                Require(refused, "foreign origin refused");
+                using (var wrong = await Connect("invalid")) Require(await Read(wrong) == "", "wrong secret refused");
+                using var conn = await Connect(host.PairCode);
+                var auth = JsonDocument.Parse(await Read(conn)).RootElement;
+                string key = auth.GetProperty("key").GetString();
+                Require(auth.GetProperty("steering").GetBoolean() == steering && !host.PinAvailable, "paired role");
+                using (var other = await Connect(key)) Require(await Read(other) == "", "second simultaneous client refused");
+                var dashboard = JsonDocument.Parse(await Read(conn)).RootElement;
+                Require(dashboard.GetProperty("angle").GetDouble() == -450 && dashboard.GetProperty("gas").GetInt32() == 200,
+                    "dashboard telemetry");
+                long stamp = dashboard.GetProperty("echo").GetInt64();
+                async Task Send(string text) => await conn.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, ct);
+                if (steering)
+                {
+                    Require(!host.Input.Drain(_ => { }), "new connection reset");
+                    await Send($"[{stamp},1,100,31,0,0,0,9.81,0,0]");
+                    bool received = false;
+                    while (!received)
+                    {
+                        host.Input.Drain(_ => received = true);
+                        if (!received) await Task.Delay(2, ct);
+                    }
+                    Require(host.Input.Current.Angle == 31, "raw packet processed");
+                }
+                await Send($"[{stamp},1]");
+                while (steering ? !host.Input.TakeCenter() : centered == 0) await Task.Delay(2, ct);
+                await Send(steering ? $"[{stamp},1,101,40,0,0,0,9.81,0,0]" : $"[{stamp},2,101,40,0,0,0,9.81,0,0]");
+                while (host.Connected) await Task.Delay(2, ct);
+                if (steering) Require(!host.Input.Drain(_=>{}), "replay disconnect");
+                using (var badPin = await Connect(host.PairCode)) Require(await Read(badPin) == "", "single-use manual code");
+                using var again = await Connect(key);
+                Require((await Read(again)).Contains("steering"), "same session re-pair");
+                await again.SendAsync(Encoding.UTF8.GetBytes("[0,0]"), WebSocketMessageType.Text, true, ct);
+                while (host.Connected) await Task.Delay(2, ct);
+            }
+            finally { await host.StopAsync(); }
+        }
+    }
+}

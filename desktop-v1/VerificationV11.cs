@@ -211,7 +211,7 @@ internal static partial class Verification
         foreach (int dpi in new[] { 96, 120, 144 })
         {
             profiles.Save(profiles.Settings with { Light = light });
-            foreach (string page in new[] { "home", "fh4", "ets2", "settings", "home-narrow", "home-16x10" })
+            foreach (string page in new[] { "home", "fh4", "ets2", "settings", "devices", "devices-phone", "home-narrow", "home-16x10" })
             {
                 int width = page == "home-narrow" ? 1380 : page == "home-16x10" ? 1600 : 1920;
                 int height = page == "home-narrow" ? 1140 : page == "home-16x10" ? 1000 : 1080;

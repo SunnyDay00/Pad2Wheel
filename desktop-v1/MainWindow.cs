@@ -136,7 +136,8 @@ internal sealed partial class MainWindow : Window
     {
         showSample = true;
         sample = picture;
-        page = target;
+        phoneSteering = target == "devices-phone";
+        page = phoneSteering ? "devices" : target;
         Rebuild();
         if (trace is not null)
         {
@@ -184,6 +185,7 @@ internal sealed partial class MainWindow : Window
         Content = shell;
         if (page == "home") Home();
         else if (page == "settings") Settings();
+        else if (page == "devices") Devices();
         else
         {
             var game = store.Games.FirstOrDefault(profile => profile.Id == page);
@@ -279,6 +281,9 @@ internal sealed partial class MainWindow : Window
         home.Content = homeLabel;
         home.Height = 48;
         menu.Children.Add(home);
+        var devices = Action("◇   设备与通道", () => Navigate("devices"), page == "devices", nav: true);
+        devices.Height = 48;
+        menu.Children.Add(devices);
         var games = Text("游戏配置", 12, colors.Muted);
         games.Margin = new Thickness(22, 24, 0, 8);
         menu.Children.Add(games);
@@ -317,7 +322,7 @@ internal sealed partial class MainWindow : Window
 
     private void Home()
     {
-        TitleAt("通用体感底座", "监看转向、扳机和无线连接");
+        TitleAt("通用体感底座", phoneSteering ? "手机转向 + 手柄  /  在「设备与通道」管理手机连接" : "监看转向、扳机和无线连接");
         Canvas stage = Panel(canvas, 25, 101, 1006, 587, true);
         Add(stage, Text("实时转向", 19, strong: true), 23, 23, 200);
         var profile = store.Games.FirstOrDefault(g => g.Id == Snapshot?.Game) ?? Current;
@@ -334,7 +339,7 @@ internal sealed partial class MainWindow : Window
         limitsInfo = Text("", 14, colors.Muted); Add(stage, limitsInfo, 24, 425, 165);
         liveNote = Text("", 12, colors.Muted);
         Add(stage, liveNote, 229, 523, 585, 52);
-        Add(stage, Action("60° 手持快速校准", Calibrate), 24, 524, 186, 38);
+        Add(stage, phoneSteering ? Action("手机连接与通道", () => Navigate("devices")) : Action("60° 手持快速校准", Calibrate), 24, 524, 186, 38);
         Add(stage, Text($"Ctrl + Alt + {store.Settings.Hotkey}", 12, colors.Muted, digits: true), 861, 497, 120);
         Add(stage, Action("一键回中", () => engine.Request("center"), true), 837, 524, 141, 38);
 
@@ -355,7 +360,7 @@ internal sealed partial class MainWindow : Window
         inputRate = Text("—", 30, digits: true);
         outputRate = Text("—", 30, colors.Accent, digits: true);
         var readouts = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
-        foreach (var (caption, readout) in new[] { ("手柄实测回传", inputRate), ("方向盘实际输出", outputRate) })
+        foreach (var (caption, readout) in new[] { (phoneSteering ? "手机实测回传" : "手柄实测回传", inputRate), ("方向盘实际输出", outputRate) })
         {
             var column = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
             column.Children.Add(Text(caption, 13, colors.Muted));
@@ -729,6 +734,18 @@ internal sealed partial class MainWindow : Window
     internal void BeginHardware()
     {
         if (isolationBusy) { Banner("正在切换防抢输入，请稍候。"); return; }
+        if (changingHost || clearing) return;
+        if (phoneSteering)
+        {
+            if (phoneHost == null || !phoneHost.Connected)
+            {
+                Navigate("devices");
+                Banner("请先开启转向配对并用手机连接。");
+                return;
+            }
+            engine.Start(true, new ChannelSetup(Steering: ChannelSetup.PhoneMotion, Dashboard: true, Phone: phoneHost.Input));
+            return;
+        }
         if (!ServiceAccess.Admin)
         {
             try { ServiceAccess.RelaunchElevated("--start"); closing = true; Close(); }
@@ -740,6 +757,7 @@ internal sealed partial class MainWindow : Window
 
     private void StartOrStop()
     {
+        if (changingHost || clearing) return;
         if (engine.Busy) StopDialog(exit: false);
         else BeginHardware();
     }
@@ -748,7 +766,7 @@ internal sealed partial class MainWindow : Window
     {
         if (closing) return;
         args.Cancel = true;
-        if (isolationBusy) return;
+        if (isolationBusy || changingHost) return;
         Dispatcher.BeginInvoke(() => StopDialog(exit: true));
     }
 
@@ -777,6 +795,8 @@ internal sealed partial class MainWindow : Window
                 try
                 {
                     var report = await engine.Stop();
+                    await StopPhone();
+                    if (page == "devices") Rebuild();
                     message.Text = report.Summary + (report.Detail.Length > 0 ? "\n" + report.Detail : "");
                     finished = true;
                     dismiss.Visibility = Visibility.Collapsed;
@@ -842,7 +862,8 @@ internal sealed partial class MainWindow : Window
     {
         var s = Snapshot;
         if (s is null) return;
-        Set(connected, s.Fresh ? "● 2.4G 已连接" : s.Running ? "● 等待手柄回传" : "● 未读取手柄", s.Fresh ? colors.Good : colors.Muted);
+        RefreshDevices(s);
+        Set(connected, s.Fresh ? phoneSteering ? "● 手机已连接" : "● 2.4G 已连接" : s.Running ? phoneSteering ? "● 等待手机及手柄" : "● 等待手柄回传" : "● 未读取手柄", s.Fresh ? colors.Good : colors.Muted);
         var (wheelState, wheelColor) = WheelStatus(s);
         Set(outputState, "● " + wheelState, wheelColor);
         Set(serviceNote, s.Running ? s.Fresh ? "● 运行中" : "● 等待数据" : "● 已停止", s.Fresh ? colors.Good : colors.Muted);
@@ -873,7 +894,7 @@ internal sealed partial class MainWindow : Window
         PedalValue(throttleBar, s.Throttle);
         string note = s.Message;
         if (s.Recenter && s.Fresh)
-            note += $"\n摆正手柄、松开扳机，点「一键回中」或按 Ctrl + Alt + {store.Settings.Hotkey}。";
+            note += $"\n摆正{(phoneSteering ? "手机" : "手柄")}、松开扳机，点「一键回中」或按 Ctrl + Alt + {store.Settings.Hotkey}。";
         else if (s.Running && s.Fresh && s.Stage == 4 && !s.Live && !s.ResumePending && s.Game.Length == 0)
             note = (note == "体感已恢复，方向盘已就绪。" ? "体感已恢复。" : "") +
                 "当前没有白名单游戏在前台。切回游戏，松开扳机即可续用。";

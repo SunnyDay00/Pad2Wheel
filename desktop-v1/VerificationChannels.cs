@@ -28,9 +28,9 @@ internal static partial class Verification
         bool online = true, several = false;
         var shared = new XInputPad(() => binds++, (out Pad pad, out bool ambiguous) =>
         {
-            pad = online ? source : new Pad();
+            pad = online && !several ? source : new Pad();
             ambiguous = several;
-            return online;
+            return online && !several;
         });
         shared.Triggers.Open();
         shared.Keys.Open();
@@ -46,7 +46,7 @@ internal static partial class Verification
             "手柄离线时送出空手柄");
         online = true;
         several = true;
-        Require(mixer.Read(13, out _, out ambiguous) && ambiguous, "认出多个手柄时照旧上报");
+        Require(!mixer.Read(13, out mixed, out ambiguous) && ambiguous && mixed.Buttons == 0 && mixed.Throttle == 0 && mixed.Brake == 0, "多手柄不交付输入");
 
         // 两个来源分开时：都在线才算在线，离线通道不送数值。
         var pedals = new FakePedals(new(true, false, 120, 0));
@@ -64,10 +64,14 @@ internal static partial class Verification
         Require(motion is G7ProMotionSource && motion.Name.Contains("2.4G") &&
             defaults.Pedals.Name == "XInput 手柄扳机" && defaults.Buttons.Name == "XInput 手柄按键", "默认通道为 G7 Pro 全套");
         motion.Dispose();
-        bool rejected = false;
-        try { Channels.Create(ChannelSetup.Default with { Steering = "unknown" }, true); }
-        catch (UserIssue) { rejected = true; }
-        Require(rejected, "未知转向来源被拒绝");
+        foreach (var invalid in new[] { new ChannelSetup(Steering: "unknown"), new ChannelSetup(Pedals: "unknown"),
+            new ChannelSetup(Buttons: "unknown"), new ChannelSetup(Steering: ChannelSetup.PhoneMotion) })
+        {
+            bool rejected = false;
+            try { Channels.Create(invalid, true); }
+            catch (UserIssue) { rejected = true; }
+            Require(rejected, "未知或未配对来源被拒绝");
+        }
         proof.Add("通道：G7 Pro 体感、XInput 扳机、XInput 按键分为三个通道，合成为同一份手柄快照。同一手柄每轮只读一次，任一通道离线即整体离线并清零。");
     }
 }

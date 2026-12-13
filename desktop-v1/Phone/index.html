@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Pad2Wheel · 手机仪表</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c121b;color:#f0f6fb;font:15px system-ui,sans-serif;display:grid;place-items:center;height:100dvh;overflow:auto;text-align:center}
+section{max-width:92vw}#join{padding:12px 0}h1{letter-spacing:.08em;font-size:24px;color:#d7f874}p{color:#b0c1cc;line-height:1.55}button,input{font:inherit;color:#12200e;font-weight:700;border:none;padding:14px 22px;background:#d7f874;border-radius:14px;touch-action:manipulation}input{background:#eee;width:10em;margin:5px;text-align:center}button:disabled{opacity:.4}
+#dial{width:94vmin;height:94vmin;border-radius:100%;background:radial-gradient(#1c2c39,#111a24);border:1px solid #365266;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2vmin;font-size:3.4vmin;will-change:transform}
+#dial[hidden],section[hidden]{display:none}#angle{font:700 16vmin/1 system-ui;font-variant-numeric:tabular-nums;white-space:nowrap}#center{font-size:5vmin;padding:3vmin 10vmin}#stats{color:#83ccda;font-size:3.2vmin}
+#msg{font-size:3.7vmin;color:#d7f874;max-width:78vmin}#power{font-size:2.8vmin;color:#ffce7c}
+</style>
+<section id="join"><h1>PAD2WHEEL</h1><p id="guide">请关闭系统自动旋转，固定手机，屏幕朝向驾驶员。<br>转向需允许访问运动传感器。</p>
+<input id="pin" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="电脑上的配对码"><button id="connect">连接电脑</button></section>
+<section id="dial" hidden><div id="msg">正在连接</div><div id="angle">—</div><div id="pedals">油门 —　刹车 —</div><div id="stats">— Hz · — ms</div><button id="center" disabled>回中</button><div id="power"></div></section>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const needsMotion=true;
+if(!needsMotion)$('guide').textContent='独立仪表盘 · 手柄负责转向，无需开启运动权限。';
+let token=location.hash.slice(1), ws=null, active=false, steering=false, echo=0, last=0, seq=0, angle=0, rate=0, wake=null, timer=0, lastMotion=0, lastStatus=0;
+if(token){history.replaceState(null,'',location.pathname);$('pin').hidden=true}
+function reset(reason){
+  active=false; echo=0; last=0; seq=0; angle=0; lastMotion=0; clearInterval(timer);
+  window.removeEventListener('devicemotion',measure);
+  if(ws){const old=ws;ws=null;old.close()}
+  if(wake){wake.release().catch(()=>{});wake=null}
+  $('join').hidden=false;$('dial').hidden=true;$('guide').textContent=reason;$('connect').disabled=false;
+  $('pin').hidden=!!token;$('center').disabled=true;
+}
+async function keepAwake(){
+  try{const lock=await navigator.wakeLock.request('screen');if(!active){await lock.release();return}
+    wake=lock;$('power').textContent='';lock.onrelease=()=>{$('power').textContent='请手动保持亮屏'};
+  }catch{$('power').textContent='请手动保持亮屏'}
+}
+function send(a){
+  if(!active || !echo || !ws || ws.readyState!==1 || ws.bufferedAmount>2048)return;
+  ws.send(JSON.stringify(a))
+}
+function measure(e){
+  const r=e.rotationRate,g=e.accelerationIncludingGravity;
+  if(!r || !g || ![r.alpha,r.beta,r.gamma,g.x,g.y,g.z].every(Number.isFinite))return;
+  const t=e.timeStamp;
+  if(!Number.isFinite(t) || t<0 || (last && t<=last))return;
+  if(last && t-last>=250){reset('传感器中断。请摆正方向盘，重新连接并回中。');return}
+  if(last)angle-=(rate+r.alpha)*.0005*(t-last);
+  last=t;rate=r.alpha;lastMotion=performance.now();
+  send([echo,++seq,t,angle,r.beta,r.gamma,r.alpha,g.x,g.y,g.z])
+}
+$('center').onclick=()=>send([echo,1]);
+$('connect').onclick=async()=>{
+  const credential=token || $('pin').value.trim();
+  if(!credential){$('guide').textContent='请输入电脑显示的 8 位配对码。';return}
+  $('connect').disabled=true;
+  if(!window.isSecureContext){reset('当前浏览器没有安全上下文。请核对证书，换用支持 HTTPS 的浏览器。');return}
+  let permitted=true;
+  try{if(needsMotion && typeof DeviceMotionEvent!=='undefined' && typeof DeviceMotionEvent.requestPermission==='function')permitted=await DeviceMotionEvent.requestPermission()==='granted'}catch{permitted=false}
+  let sock;
+  try{sock=new WebSocket('wss://'+location.host+'/wheel')}catch{reset('无法建立安全连接，请核对证书。');return}
+  ws=sock;
+  const limit=setTimeout(()=>{if(ws===sock && !active)reset('连接超时，请核对电脑地址、网络与防火墙。')},8000);
+  sock.onopen=()=>{if(ws===sock)sock.send(credential)};
+  sock.onclose=e=>{if(ws!==sock)return;if(e.code===1008){token='';reset('配对失败：请断开其他手机或在电脑上重新开启配对。')}else reset('连接断开，已停止传输。请检查证书、网络或电脑端状态后重连。')};
+  sock.onmessage=e=>{
+    if(ws!==sock)return;
+    const m=JSON.parse(e.data);
+    if(m.key){
+      clearTimeout(limit);token=m.key;steering=m.steering;
+      if(steering && (!permitted || !needsMotion)){reset('请允许浏览器访问运动传感器后再试。');return}
+      active=true;$('join').hidden=true;$('dial').hidden=false;
+      $('dial').style.transform='';$('angle').textContent='—';$('msg').textContent='正在同步';$('pin').value='';
+      keepAwake();lastStatus=performance.now();lastMotion=lastStatus;
+      if(steering)window.addEventListener('devicemotion',measure);
+      timer=setInterval(()=>{
+        if(performance.now()-lastStatus>=250){reset('电脑数据超时，请重新连接。');return}
+        if(steering && performance.now()-lastMotion>2000){reset('未收到六轴数据，请检查传感器授权、HTTPS 证书及设备支持。');return}
+        if(!steering || !last)send([echo,0]);
+      },100);return
+    }
+    lastStatus=performance.now();echo=m.echo;send([echo,0]);
+    $('angle').textContent=m.ready?m.angle.toFixed(1)+'°':'—';
+    $('msg').textContent=m.live?'输出中':m.ready?'已就绪 · 等待游戏或松开扳机':m.running===false?'请点电脑左下角「启动」':!m.fresh?'等待转向及手柄':m.stage===3?'摆正停稳 · 松开扳机再回中':'请在电脑上完成校准';
+    $('pedals').textContent='油门 '+Math.round(100*m.gas/255)+'%　刹车 '+Math.round(100*m.brake/255)+'%';
+    $('stats').textContent=m.hz+' Hz  ·  往返 '+(m.ping<0?'—':m.ping)+' ms';
+    $('center').disabled=!m.fresh || m.stage<3;
+    $('dial').style.transform=steering && m.ready?'rotate('+(-m.angle)+'deg)':''
+  }
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden && ws)reset('页面已切到后台，请重新连接并回中。')});
+window.addEventListener('pagehide',()=>reset('请重新连接。'));
+</script></html>
