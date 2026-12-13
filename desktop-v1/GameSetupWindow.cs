@@ -23,14 +23,19 @@ internal sealed partial class MainWindow
         if (game.Id is "fh4" or "ets2")
         {
             Add(binding, Text("游戏配置", 22, strong: true), 24, 16, 460);
-            Add(binding, Action("一键导入配置", () => OpenGameConfig(game, false), true), 24, 51, 231, 38);
-            Add(binding, Action("一键还原备份", () => OpenGameConfig(game, true)), 270, 51, 233, 38);
-            Add(binding, Text("游戏配置与设备分配独立；已有自定义键位可跳过导入。", 13, colors.Muted), 24, 99, 480, 26);
+            Add(binding, Action("预览游戏配置变更", () => OpenGameConfig(game, false), true), 24, 51, 231, 38);
+            Add(binding, Action("浏览备份与还原", () => OpenGameConfig(game, true)), 270, 51, 233, 38);
+            Add(binding, Text("可选 · 只改游戏文件。已有自定义键位可跳过。", 13, colors.Muted), 24, 99, 480, 26);
         }
         else
         {
             Add(binding, Text("游戏配置", 22, strong: true), 24, 16, 460);
-            Add(binding, Text("在游戏里选择虚拟方向盘，并按下表手动绑定。", 13, colors.Muted), 24, 62, 468, 48);
+            Add(binding, Text(game.Guide switch
+            {
+                "fh5" => "FH5 · PC 参考，未实测。设置 → 控制，创建自定义方向盘配置。选中 vJoy 后逐轴绑定，补齐必填项再保存。不会写游戏文件。",
+                "beam" => "BeamNG.drive · PC 参考，未实测。Options → Controls，按转向、油门、刹车逐项添加绑定，核对正反向。不会改写 .diff 文件。",
+                _ => "在游戏里选择虚拟方向盘，并按下表手动绑定。"
+            }, 14, colors.Muted), 24, 56, 468, 74);
         }
 
         Add(binding, new Border { Background = colors.Edge }, 24, 132, 479, 1);
@@ -243,33 +248,31 @@ internal sealed partial class MainWindow
     {
         try
         {
+            if (engine.Busy) { Banner("请先安全停止，再核对游戏文件。"); return; }
             if (GameConfig.Running(game.Process)) { Banner("请完全退出游戏，再导入或还原配置。"); return; }
             var matches = await Task.Run(() => GameConfig.Discover(game));
             if (closing) return;
             var dialog = Dialog(restore ? "还原游戏配置" : "导入游戏配置", 660, 365);
             var body = (Canvas)dialog.Content;
-            Add(body, Text(restore ? "选择要还原的游戏存档。原始备份会继续保留。" : "选择要更新的游戏存档。首次修改会保存原配置。", 15),
+            Add(body, Text(restore ? "选择要还原的游戏存档，下一步选择快照。" : "请核对账号与存档路径，下一步预览差异。", 15),
                 24, 66, 604, 35);
             var options = new ListBox { DisplayMemberPath = nameof(ConfigChoice.Label), FontSize = 14, ItemsSource = matches.Select(ConfigChoice.From).ToList() };
             ScrollViewer.SetHorizontalScrollBarVisibility(options, ScrollBarVisibility.Auto);
             Add(body, options, 24, 110, 612, 137);
-            if (matches.Length == 1) options.SelectedIndex = 0;
+
             var note = Text(matches.Length == 0 ? "未自动找到文件，可以手动选择。" : "", 13, colors.Muted);
             Add(body, note, 24, 254, 612, 49);
-            Button apply = Action(restore ? "还原选中配置" : "导入到选中配置", async () =>
+            var apply = Action("下一步 · 预览", () =>
             {
                 if (options.SelectedItem is not ConfigChoice entry) return;
-                dialog.IsEnabled = false;
                 try
                 {
-                    bool changed = await Task.Run(() => GameConfig.Change(game, entry.Path, restore));
+                    if (!ReviewChange(dialog,game,entry.Path,restore)) return;
                     dialog.Close();
-                    string help = restore ? "原始备份已还原。" : game.Id == "fh4"
-                        ? "打开游戏里的「设置 → 控制 → 方向盘」，选「自定义方向盘配置文件 1」，按 Esc 返回驾驶。请勿在这页按 X 重新保存。"
-                        : "进游戏检查油门和刹车。松开时黄条应为空，踩满时应全亮。若方向反了，切换对应轴的「正常 / 反向」。";
-                    Banner((!changed ? "配置已是所选状态。\n" : "") + help);
+                    Banner(restore ? "已还原。操作前版本也已保存，可再次选择恢复。" :
+                        "已保存并复核。请进游戏确认方向与油刹；如不合适，可从备份还原。");
                 }
-                catch (Exception error) { note.Text = ConfigError(error); dialog.IsEnabled = true; }
+                catch (Exception error) { note.Text = ConfigError(error); }
             }, true);
             apply.IsEnabled = options.SelectedItem is not null;
             options.SelectionChanged += (_, _) => apply.IsEnabled = options.SelectedItem is not null;
@@ -294,7 +297,7 @@ internal sealed partial class MainWindow
     private sealed record ConfigChoice(string Path, string Label)
     {
         internal static ConfigChoice From(string path) => new(path,
-            $"{File.GetLastWriteTime(path):yyyy-MM-dd HH:mm}  {path}" + (GameConfig.HasBackup(path) ? "  · 有备份" : ""));
+            $"{File.GetLastWriteTime(path):yyyy-MM-dd HH:mm}  {path}");
     }
 
     private static string ConfigError(Exception error) => error switch

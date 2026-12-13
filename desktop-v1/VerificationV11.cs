@@ -26,10 +26,12 @@ internal static partial class Verification
         File.WriteAllBytes(forza, originalForza);
         File.WriteAllBytes(truck, originalTruck);
         bool Closed(string _) => false;
-        RequireThrows(() => GameConfig.Change(Profiles.Forza, forza, false, _ => true), "运行游戏时不写配置");
+        bool Change(GameProfile game, string path, bool restore, Func<string,bool> check) =>
+            GameConfig.Commit(GameConfig.Prepare(game,path,scratch,0,restore ? GameConfig.Backups(path,scratch).Single() : null),check);
+        RequireThrows(() => Change(Profiles.Forza, forza, false, _ => true), "运行游戏时不写配置");
         Require(!GameConfig.HasBackup(forza) && originalForza.SequenceEqual(File.ReadAllBytes(forza)), "阻断时原文件和备份无写入");
-        Require(GameConfig.Change(Profiles.Forza, forza, false, Closed), "FH4 实机样本可导入");
-        Require(GameConfig.Change(Profiles.Truck, truck, false, Closed), "欧卡实机样本可导入");
+        Require(Change(Profiles.Forza, forza, false, Closed), "FH4 实机样本可导入");
+        Require(Change(Profiles.Truck, truck, false, Closed), "欧卡实机样本可导入");
         string importedForza = File.ReadAllText(forza);
         string importedTruck = File.ReadAllText(truck);
         const string wheel = """<RawGameControllerInputMappingProfile\b(?=[^>]*\bUserFacingName="IDS_CustomWheelProfile_1")[^>]*>[\s\S]*?</RawGameControllerInputMappingProfile>""";
@@ -46,12 +48,12 @@ internal static partial class Verification
             Require(keyboard.Matches(baseline[i]).Select(m => m.Value).SequenceEqual(keyboard.Matches(updated[i]).Select(m => m.Value)),
                 "欧卡键鼠映射保留，第 " + (i + 1) + " 行");
         Require(baseline.Single(l => l.Contains("device joy ")) == updated.Single(l => l.Contains("device joy ")), "欧卡本机设备串保留");
-        Require(!GameConfig.Change(Profiles.Forza, forza, false, Closed) && !GameConfig.Change(Profiles.Truck, truck, false, Closed), "重复导入幂等");
-        Require(originalForza.SequenceEqual(File.ReadAllBytes(forza + ".g7pro.bak")) &&
-            originalTruck.SequenceEqual(File.ReadAllBytes(truck + ".g7pro.bak")), "备份为原始字节");
+        Require(!Change(Profiles.Forza, forza, false, Closed) && !Change(Profiles.Truck, truck, false, Closed), "重复导入幂等");
+        Require(originalForza.SequenceEqual(File.ReadAllBytes(GameConfig.Backups(forza,scratch).Single().File)) &&
+            originalTruck.SequenceEqual(File.ReadAllBytes(GameConfig.Backups(truck,scratch).Single().File)), "备份为原始字节");
         File.WriteAllBytes(Path.Combine(scratch, "imported-fh4.Profiles"), File.ReadAllBytes(forza));
         File.WriteAllBytes(Path.Combine(scratch, "imported-ets2.sii"), File.ReadAllBytes(truck));
-        Require(GameConfig.Change(Profiles.Forza, forza, true, Closed) && GameConfig.Change(Profiles.Truck, truck, true, Closed) &&
+        Require(Change(Profiles.Forza, forza, true, Closed) && Change(Profiles.Truck, truck, true, Closed) &&
             originalForza.SequenceEqual(File.ReadAllBytes(forza)) && originalTruck.SequenceEqual(File.ReadAllBytes(truck)), "两款游戏原始文件原样恢复");
         RequireThrows(() => GameConfig.Rewrite(Profiles.Truck,
             Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(originalTruck).Replace("BEAD1234", "ABCD1234"))), "阻断错误欧卡设备");

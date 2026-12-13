@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace G7Pro;
 
 internal sealed record GameProfile(string Id, string Name, string Process, bool Allowed, int Range,
-    double Deadzone, string Curve, bool OwnRate, int Done, bool SteamInputOff, string Executable = null, bool? GripFeedback = null, string[] CheckedActions = null)
+    double Deadzone, string Curve, bool OwnRate, int Done, bool SteamInputOff, string Executable = null, bool? GripFeedback = null, string[] CheckedActions = null, string Guide = null)
 {
     internal double Output(double angle)
     {
@@ -118,6 +118,7 @@ internal sealed class Profiles
 
     private static bool Valid(GameProfile game) =>
         game is not null && (game.Id is "fh4" or "ets2" || IsCustom(game.Id)) &&
+        (game.Guide == null || IsCustom(game.Id) && (game.Guide is "fh5" or "beam") && (!game.Allowed || game.Executable != null)) &&
         game.Name?.Trim().Length is >= 1 and <= 48 && game.Process is not null &&
         (game.Id != "fh4" || game.Process.Equals(Forza.Process, StringComparison.OrdinalIgnoreCase)) &&
         (game.Id != "ets2" || game.Process.Equals(Truck.Process, StringComparison.OrdinalIgnoreCase)) &&

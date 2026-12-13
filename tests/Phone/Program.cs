@@ -13,7 +13,7 @@ namespace G7Probe
 namespace G7Pro
 {
     // Never call Windows hardware or modify a real installation in these tests.
-    internal static class GameConfig { internal static IEnumerable<string> SteamRoots() => throw new NotSupportedException(); }
+
     internal static class ServiceAccess { internal static void Run(params string[] args) => throw new NotSupportedException(); }
     internal static class Diagnostics { internal static void Write(string text, Exception error = null) { } }
 
@@ -51,6 +51,7 @@ namespace G7Pro
             if (args is ["--bridges", var folder]) { TestPorts(); await TestBridges(Path.GetFullPath(folder)); return; }
             TestPorts();
             List<string> proof = [];
+            TestChanges();
             TestProviderContract();
             TestRace();
             TestMotion(proof);

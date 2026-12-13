@@ -71,32 +71,18 @@ internal sealed partial class MainWindow
         var process = Input(current?.Process ?? "", "程序文件名", 255);
         process.TabIndex = 4;
         Add(body, process, 152, 311, 450, 33);
-        int template = 0;
-        if (creating)
+        var preset = new ComboBox
         {
-            Add(body, Text("起点模板", 15, strong: true), 24, 359, 121);
-            string[] choices = ["竞速街机 · 540°", "拟真卡车 · 900°", "空白自定义"];
-            var templateButtons = new Button[choices.Length];
-            for (int i = 0; i < choices.Length; i++)
-            {
-                int index = i;
-                var choice = Action(choices[i], () =>
-                {
-                    template = index;
-                    for (int row = 0; row < templateButtons.Length; row++)
-                    {
-                        templateButtons[row].Background = row == template ? colors.Accent : colors.Panel;
-                        templateButtons[row].Foreground = row == template ? colors.SelectedInk : colors.Ink;
-                    }
-                }, i == 0);
-                choice.TabIndex = 5 + i;
-                templateButtons[i] = choice;
-                Add(body, choice, 152 + 151 * i, 352, 143, 37);
-            }
-        }
-        var allowed = new CheckBox { Content = "加入白名单自动切换", IsChecked = current is null || current.Process.Length == 0 || current.Allowed,
+            ItemsSource = creating ? new[] { "竞速街机 · 540°", "拟真卡车 · 900°", "空白自定义", "FH5 · PC 参考 · 540°", "BeamNG.drive · PC 参考 · 900°" }
+                : new[] { "通用 · 保留手感", "FH5 · PC 参考 · 保留手感", "BeamNG.drive · PC 参考 · 保留手感" },
+            SelectedIndex = current?.Guide switch { "fh5"=>1, "beam"=>2, _=>0 },
+            TabIndex = 5
+        };
+        Add(body, Text(creating ? "软件预设" : "绑定向导", 15, strong:true),24,359,121);
+        Add(body, preset, 152,352,450,37);
+        var allowed = new CheckBox { Content = "加入白名单自动切换", IsChecked = current?.Allowed == true,
             Foreground = colors.Ink, TabIndex = 8 };
-        Add(body, allowed, 152, creating ? 402 : 355, 450, 28);
+        Add(body, allowed, 152, 402, 450, 28);
 
         var errorText = Text("", 12, colors.Bad);
         Add(body, errorText, 24, 432, 578, 33);
@@ -110,14 +96,20 @@ internal sealed partial class MainWindow
                 string processName = process.Text.Trim();
                 if (!GameExecutable.ValidFileName(processName) && (creating || processName.Length > 0 || allowed.IsChecked == true))
                     throw new InvalidOperationException("请选择游戏主程序，或填写正确的 .exe 文件名。");
+                int template = preset.SelectedIndex;
+                string guide = (creating ? template - 2 : template) switch { 1 => "fh5", 2 => "beam", _ => null };
                 var next = current ?? new GameProfile(Guid.NewGuid().ToString("N"), "", "", false,
-                    template == 0 ? 540 : 900, template == 2 ? 0 : 1.5, "linear", false, 0, false);
+                    template is 0 or 3 ? 540 : 900, template == 2 ? 0 : 1.5, "linear", false, 0, false);
                 next = next with { Name = name.Text.Trim(), Process = processName, Allowed = allowed.IsChecked == true };
                 string file = GameExecutable.IsMatch(next, executable) ? executable : null;
                 if (!creating && saved.Configured && (!string.Equals(file, originalExecutable, StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals(processName, current.Process, StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidOperationException("请先回到游戏页关闭这款游戏的防抢，再换程序。新路径会自动带到防抢开关。");
-                next = next with { Executable = file };
+                if (guide != null && allowed.IsChecked == true && file == null)
+                    throw new InvalidOperationException("请先选定实际游戏程序，再为参考预设开启白名单。");
+                next = next with { Executable = file, Guide = guide };
+                if (current != null && (!string.Equals(current.Process,processName,StringComparison.OrdinalIgnoreCase) || current.Guide != guide))
+                    next = next with { CheckedActions = null };
                 store.Save(next);
                 Route();
                 dialog.Close();

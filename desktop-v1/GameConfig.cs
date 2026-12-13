@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 namespace G7Pro;
 
-internal static class GameConfig
+internal static partial class GameConfig
 {
     private const string ForzaFile = "InputTranslationManager_Profiles.Profiles";
     private const string TruckFile = "controls.sii";
@@ -96,52 +96,6 @@ internal static class GameConfig
 
     internal static bool HasBackup(string path) => File.Exists(path + BackupSuffix);
 
-    internal static bool Change(GameProfile game, string path, bool restore, Func<string, bool> running = null)
-    {
-        if (!string.Equals(Path.GetFileName(path), FileName(game), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("请选择 " + FileName(game) + "。");
-        running ??= Running;
-        void RequireClosed()
-        {
-            if (running(game.Process)) throw new InvalidOperationException("请完全退出游戏，再导入或还原配置。");
-        }
-
-        RequireClosed();
-        path = Path.GetFullPath(path);
-        using var mutex = new Mutex(false, @"Local\OpenBot.G7Pro.GameConfiguration");
-        if (!MainWindow.TryTake(mutex)) throw new InvalidOperationException("另一项游戏配置操作正在进行。");
-        try
-        {
-            byte[] before = ReadFile(path);
-            string backup = path + BackupSuffix;
-            byte[] after = restore ? ReadFile(backup) : Rewrite(game, before);
-            if (restore) _ = Rewrite(game, after);
-            if (before.AsSpan().SequenceEqual(after)) return false;
-
-            string pending = Path.Combine(Path.GetDirectoryName(path), ".g7pro-" + Guid.NewGuid().ToString("N") + ".tmp");
-            try
-            {
-                WriteNew(pending, after);
-                RequireClosed();
-                if (!before.AsSpan().SequenceEqual(ReadFile(path)))
-                    throw new InvalidOperationException("文件刚刚被其他程序更新，请关闭游戏后重试。");
-                if (!restore)
-                {
-                    if (!File.Exists(backup)) KeepBackup(backup, before);
-                    else _ = Rewrite(game, ReadFile(backup));
-                }
-                RequireClosed();
-                File.Replace(pending, path, null);
-            }
-            finally
-            {
-                if (File.Exists(pending)) File.Delete(pending);
-            }
-            return true;
-        }
-        finally { mutex.ReleaseMutex(); }
-    }
-
     private static byte[] ReadFile(string path)
     {
         var info = new FileInfo(path);
@@ -173,12 +127,12 @@ internal static class GameConfig
         file.Flush(true);
     }
 
-    internal static byte[] Rewrite(GameProfile game, byte[] original)
+    internal static byte[] Rewrite(GameProfile game, byte[] original, int axes = 0)
     {
         var bom = Encoding.UTF8.Preamble;
         bool hasBom = original.AsSpan().StartsWith(bom);
         string source = Utf8.GetString(original.AsSpan(hasBom ? bom.Length : 0));
-        string result = game.Id == "fh4" ? ReplaceForza(source) : ReplaceTruck(source);
+        string result = game.Id == "fh4" ? axes == 0 ? ReplaceForza(source) : PatchForza(source,axes) : ReplaceTruck(source,axes);
         byte[] encoded = Utf8.GetBytes(result);
         return hasBom ? [.. bom, .. encoded] : encoded;
     }
@@ -203,7 +157,7 @@ internal static class GameConfig
         return result;
     }
 
-    private static string ReplaceTruck(string source)
+    private static string ReplaceTruck(string source, int axes)
     {
         if (!source.StartsWith("SiiNunit", StringComparison.Ordinal))
             throw new InvalidOperationException("请选择游戏生成的明文 controls.sii。");
@@ -213,7 +167,9 @@ internal static class GameConfig
             throw new InvalidOperationException("请先进《欧卡 2》选择「键盘 + vJoy Device」，退出游戏后再导入。");
 
         var rules = SiiLine.Matches(Asset("TruckBindings.sii")).ToDictionary(m => m.Groups["key"].Value, m => m.Groups["value"].Value);
-        if (TruckKeys.Any(key => rows[key].Count() != 1 || !rules.ContainsKey(key)))
+        string[] axisKeys = ["input j_steer","input j_throttle","input j_brake"];
+        if (axes != 0) rules = axisKeys.Where((key,i) => (axes & (1 << i)) != 0).ToDictionary(key=>key, key=>rules[key]);
+        if ((axes == 0 ? TruckKeys : rules.Keys.ToArray()).Any(key => rows[key].Count() != 1 || !rules.ContainsKey(key)))
             throw new InvalidOperationException("这份 controls.sii 缺少所需的控制项，或存在重复项。");
 
         return SiiLine.Replace(source, match =>

@@ -122,8 +122,9 @@ internal static partial class Verification
         running.SelectedIndex = 0;
         Require(add.IsEnabled && form.Children.OfType<TextBox>().Any(input => input.Text == "测试窗口") &&
             form.Children.OfType<TextBox>().Any(input => input.Text == "测试 游戏.exe"), "选中窗口自动填标题和程序名");
-        form.Children.OfType<Button>().Single(button => Equals(button.Content, "拟真卡车 · 900°"))
-            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        form.Children.OfType<ComboBox>().Single().SelectedIndex = 1;
+        Require(form.Children.OfType<CheckBox>().Single().IsChecked == false,"新增游戏不自动加入白名单");
+        form.Children.OfType<CheckBox>().Single().IsChecked = true;
         Require(form.Children.OfType<TextBlock>().Any(label => Equals(label.ToolTip, file)), "完整程序路径可查看");
         RenderGameDialog(editor, folder, "V1.3-深色-添加游戏");
         editor.Closed += (_, _) => closed = true;

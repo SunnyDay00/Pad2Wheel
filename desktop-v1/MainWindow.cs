@@ -641,7 +641,7 @@ internal sealed partial class MainWindow : Window
     {
         var dialog = new SaveFileDialog { Filter = "JSON 配置 (*.json)|*.json", FileName = $"Pad2Wheel-{game.Id}.json", AddExtension = true };
         if (dialog.ShowDialog(this) != true) return;
-        try { File.WriteAllText(dialog.FileName, Profiles.Json(game)); }
+        try { File.WriteAllText(dialog.FileName, Profiles.Json(game with { Executable = null, Allowed = false, SteamInputOff = false, Done = 0, CheckedActions = null })); }
         catch (Exception error) { Banner(error.Message); }
     }
 
