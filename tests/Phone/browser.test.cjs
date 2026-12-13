@@ -8,7 +8,7 @@ const html = readFileSync(join(__dirname, '../../desktop-v1/Phone/index.html'), 
 const source = html.match(/<script>([\s\S]+?)<\/script>/)[1];
 async function simulate(steering,dashboard=true,legacy=false) {
   const fields = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], {style:{},value:''}]));
-  let sock, tick, n=0, hidden, disconnected=false, awake=false, requested=0;
+  let sock, tick, n=0, hidden, disconnected=false, awake=false, requested=0, closeCode;
   const events = {}, packets = [];
   const window = {
     isSecureContext:true, addEventListener:(k,v)=>events[k]=v,
@@ -22,7 +22,7 @@ async function simulate(steering,dashboard=true,legacy=false) {
     navigator:{wakeLock:{request:async()=>{awake=true;return {release:async()=>{awake=false}}}}},
     DeviceMotionEvent:{requestPermission:async()=>{requested++;return 'granted'}},
     WebSocket:class{constructor(url){assert.equal(url,'wss://127.0.0.1:38671/wheel');sock=this;this.readyState=1;this.bufferedAmount=0}
-      send(value){packets.push(value)}close(){disconnected=true}}
+      send(value){packets.push(value)}close(code){disconnected=true;closeCode=code}}
   };
   vm.runInNewContext(steering ? source : source.replace("const needsMotion=true;", "const needsMotion=false;"), ctx);
   assert.equal(fields.compat.hidden,!steering);
@@ -41,7 +41,7 @@ async function simulate(steering,dashboard=true,legacy=false) {
     assert.equal(fields.angle.hidden,true);assert.equal(fields.center.hidden,true);
     assert.equal(fields.stats.hidden,true);assert.match(fields.msg.textContent,/回中/);
     n=500;events.devicemotion({timeStamp:200,rotationRate:{alpha:4,beta:5,gamma:-90},accelerationIncludingGravity:{x:1,y:9.7,z:0}});
-    assert.equal(disconnected,true);assert.match(fields.guide.textContent,/积压/);
+    assert.equal(disconnected,true);assert.match(fields.guide.textContent,/积压/);assert.equal(closeCode,4206);
     return;
   }
   message({...frame,ready:false,live:false,stage:3,preview:-26});
@@ -100,12 +100,17 @@ async function simulate(steering,dashboard=true,legacy=false) {
     near(step(0),start+60-450);
     for(let i=0;i<90;i++)step(-300);
     near(step(0),start+60);
-    move(time+251); assert.equal(disconnected,true);assert.equal(events.devicemotion,undefined);
+    move(time+251); assert.equal(disconnected,true);assert.equal(closeCode,4205);assert.equal(events.devicemotion,undefined);
   } else {
     assert.equal(requested,0);assert.equal(events.devicemotion,undefined);assert.equal(fields.dial.style.transform,'');
     n=80;tick();assert.deepEqual(JSON.parse(packets.pop()),[700,0]);
-    ctx.document.hidden=true;hidden();assert.equal(disconnected,true);
+    ctx.document.hidden=true;hidden();assert.equal(disconnected,true);assert.equal(closeCode,4201);
   }
   assert.equal(awake,false);assert.equal(fields.dial.hidden,true);
+  await fields.connect.onclick();sock.onopen();
+  message({key:'fixture',steering,dashboard});message(frame);
+  sock.onclose({code:4101,reason:'untrusted'});
+  assert.match(fields.guide.textContent,/回执超时.*4101/);
+  assert(!fields.guide.textContent.includes('untrusted'));
 }
 (async()=>{await simulate(true);await simulate(false);await simulate(true,false);await simulate(true,true,true);console.log('PASS: shipped HTML / gamma Z + legacy alpha / +60 and ±450 / no tilt cross-talk / sensor integration across dropped sends / dashboard / recenter / wake lock / disconnect')})().catch(e=>{console.error(e);process.exitCode=1});

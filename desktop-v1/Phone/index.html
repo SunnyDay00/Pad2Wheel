@@ -121,11 +121,11 @@ $('upright').onchange=()=>{
 };
 let token=location.hash.slice(1), ws=null, active=false, steering=false, dashboard=true, echo=0, last=0, seq=0, angle=0, rate=0, wake=null, timer=0, lastMotion=0, lastStatus=0;
 if(token){history.replaceState(null,'',location.pathname);$('pin').hidden=true}
-function reset(reason){
+function reset(reason,code=1000){
   resetPress();poseAngle=null;
   active=false; echo=0; last=0; seq=0; angle=0; lastMotion=0; clearInterval(timer);
   window.removeEventListener('devicemotion',measure);
-  if(ws){const old=ws;ws=null;old.close()}
+  if(ws){const old=ws;ws=null;old.close(code)}
   if(wake){wake.release().catch(()=>{});wake=null}
   $('join').hidden=false;$('dial').hidden=true;$('cockpit').hidden=true;$('guide').textContent=reason;$('connect').disabled=false;
   $('pin').hidden=!!token;$('center').disabled=true;
@@ -144,7 +144,7 @@ function measure(e){
   if(!r || !g || ![r.alpha,r.beta,r.gamma,g.x,g.y,g.z].every(Number.isFinite))return;
   const t=e.timeStamp;
   if(!Number.isFinite(t) || t<0 || (last && t<=last))return;
-  if(last && t-last>=250){reset('传感器中断。请摆正方向盘，重新连接并回中。');return}
+  if(last && t-last>=250){reset('传感器中断。请摆正方向盘，重新连接并回中。',4205);return}
   // DeviceMotion rotationRate, NOT DeviceOrientation Euler angles. Android Chromium
   // and iOS WebKit expose physical X/Y/Z as alpha/beta/gamma. Clockwise is positive here.
   const x=legacyAxis?r.beta:r.alpha, y=legacyAxis?r.gamma:r.beta, z=legacyAxis?r.alpha:r.gamma;
@@ -152,7 +152,7 @@ function measure(e){
   last=t;rate=z;lastMotion=performance.now();
   // Browser dispatch age only, never mix the handset and PC clocks.
   const age=lastMotion-t;
-  if(age>=250){reset('运动事件积压，请保持网页在前台并重新连接。');return}
+  if(age>=250){reset('运动事件积压，请保持网页在前台并重新连接。',4206);return}
   send([echo,++seq,t,angle,x,y,z,g.x,g.y,g.z,age<0?-1:age])
 }
 function updatePedal(name,value,available){
@@ -226,7 +226,15 @@ $('connect').onclick=async()=>{
   ws=sock;
   const limit=setTimeout(()=>{if(ws===sock && !active)reset('连接超时，请核对电脑地址、网络与防火墙。')},8000);
   sock.onopen=()=>{if(ws===sock)sock.send(credential)};
-  sock.onclose=e=>{if(ws!==sock)return;if(e.code===1008){token='';reset('配对失败：请断开其他手机或在电脑上重新开启配对。')}else reset('连接断开，已停止传输。请检查证书、网络或电脑端状态后重连。')};
+  sock.onclose=e=>{
+    if(ws!==sock)return;
+    if(e.code===1008){token='';reset('配对失败：请断开其他手机或在电脑上重新开启配对。');return}
+    const info={4101:'回执超时（≥250 ms）',4102:'回执顺序或时间异常',4103:'运动事件积压',
+      4104:'六轴数值或顺序异常',4105:'六轴采样中断',4106:'转角跳变',4107:'消息格式或长度异常',
+      4108:'电脑两秒未收到完整消息',4109:'电脑已停止配对'}[e.code];
+    const elapsed=active?' · 距上次电脑数据 '+Math.round(performance.now()-lastStatus)+' ms':'';
+    reset((info||'连接中断')+'（'+e.code+elapsed+'）。'+(active?'请在电脑配对页查看原因，重新连接。':'请核对证书、网络与配对状态。'));
+  };
   sock.onmessage=e=>{
     if(ws!==sock)return;
     const m=JSON.parse(e.data);
@@ -237,14 +245,14 @@ $('connect').onclick=async()=>{
       $('center').disabled=true;
       for(const id of ['angle','angleLabel','pedals','rpm','stats','feed','center'])$(id).hidden=!dashboard;
       $('cockpit').hidden=false;clearInstruments();
-      if(steering && (!permitted || !needsMotion)){reset('请允许浏览器访问运动传感器后再试。');return}
+      if(steering && (!permitted || !needsMotion)){reset('请允许浏览器访问运动传感器后再试。',4207);return}
       active=true;$('join').hidden=true;$('dial').hidden=false;
       $('dial').style.transform='';$('angle').textContent='—';$('msg').textContent='正在同步';$('pin').value='';
       keepAwake();lastStatus=performance.now();lastMotion=lastStatus;
       if(steering)window.addEventListener('devicemotion',measure);
       timer=setInterval(()=>{
-        if(performance.now()-lastStatus>=250){reset('电脑数据超时，请重新连接。');return}
-        if(steering && performance.now()-lastMotion>2000){reset(last?'传感器已停发，请保持亮屏并重新连接、回中。':'未收到六轴数据，请检查传感器授权、HTTPS 证书及设备支持。');return}
+        if(performance.now()-lastStatus>=250){reset('电脑数据超时，请重新连接。',4203);return}
+        if(steering && performance.now()-lastMotion>2000){reset(last?'传感器已停发，请保持亮屏并重新连接、回中。':'未收到六轴数据，请检查传感器授权、HTTPS 证书及设备支持。',last?4205:4204);return}
         if(!steering || !last)send([echo,0]);
       },100);return
     }
@@ -264,6 +272,6 @@ $('connect').onclick=async()=>{
     poseAngle=pose;updateLevel();
   }
 };
-document.addEventListener('visibilitychange',()=>{if(document.hidden && ws)reset('页面已切到后台，请重新连接并回中。')});
-window.addEventListener('pagehide',()=>reset('请重新连接。'));
+document.addEventListener('visibilitychange',()=>{if(document.hidden && ws)reset('页面已切到后台，请重新连接并回中。',4201)});
+window.addEventListener('pagehide',()=>reset('请重新连接。',4202));
 </script></html>

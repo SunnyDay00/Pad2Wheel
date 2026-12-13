@@ -26,7 +26,7 @@ const path=require('node:path');
        const ev=new Event('devicemotion');
        const a=window.degrees*Math.PI/180;
        Object.assign(ev,{rotationRate:{alpha:0,beta:0,gamma:window.spin},
-         accelerationIncludingGravity:{x:9.81*Math.cos(a),y:9.81*Math.sin(a),z:0}});
+         accelerationIncludingGravity:window.flat?{x:0,y:0,z:9.81}:{x:9.81*Math.cos(a),y:9.81*Math.sin(a),z:0}});
        window.dispatchEvent(ev);window.sent++;
      },16);
    });
@@ -75,19 +75,21 @@ const path=require('node:path');
    }
    await wait('输出中');
    const duration=Number(process.env.IDLE_SECONDS || 5);
+   await p.evaluate(()=>{window.flat=true});
    await p.waitForTimeout(duration*1000);
+   assert(await p.isVisible('#cockpit'),'foreground flat stationary session remains connected');
    assert.equal(await p.textContent('#msg'),'输出中');
    await p.evaluate(()=>{window.sampling=false});
    await p.waitForSelector('#join');
    assert.match(await p.textContent('#guide'),/六轴|中断|断开|停发/);
-   await p.evaluate(()=>{window.sampling=true});
+   await p.evaluate(()=>{window.flat=false;window.sampling=true});
    await connect(); await center(); await wait('已回中');
    await leave();
    await p.reload();await p.waitForSelector('#connect');
    assert.equal(await p.isChecked('#upright'),false);
    assert.deepEqual(errors,[]);
    console.log('PASS: HTTPS/WSS + real DriveSession, release guard, signed pose, upright preference, 3 reconnects, '+
-     duration+'s stationary, sensor stall + manual recovery');
+     duration+'s flat stationary, sensor stall + manual recovery');
  }finally{
    app.stdin.end('quit\n');lines.close();await b.close();await exit;
  }

@@ -195,7 +195,7 @@ internal sealed partial class MainWindow
         }
         else if (active && !paired && qrArea.Child != codeImage) qrArea.Child = codeImage;
         Set(phoneStatus, changingHost ? "正在切换连接…" : pairingError ?? (paired ? phoneSteering ? "已配对  /  断开后需重新回中" : "独立仪表盘已连接  /  手柄继续负责转向" :
-            active ? phoneHost.HasPaired ? "手机已断开，请重新扫码。" : "等待手机  /  扫码或在浏览器输入右侧地址和配对码" : selectedLan == null ? "未发现可用的局域网实体网卡，请连接 Wi-Fi 或网线后刷新。" : "未开启  /  无网络监听"));
+            active ? phoneHost.HasPaired ? $"手机已断开 · {phoneHost.LastDisconnect}。请重新连接。" : "等待手机  /  扫码或在浏览器输入右侧地址和配对码" : selectedLan == null ? "未发现可用的局域网实体网卡，请连接 Wi-Fi 或网线后刷新。" : "未开启  /  无网络监听"));
         Set(pairCode, !active || paired ? "" : phoneHost.PinAvailable ? $"手输配对码    {phoneHost.PairCode}" : "请使用二维码重新连接");
     }
 }

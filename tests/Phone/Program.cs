@@ -125,6 +125,12 @@ namespace G7Pro
                     "steering-only link sends no dashboard values");
                 long stamp = dashboard.GetProperty("echo").GetInt64();
                 async Task Send(string text) => await conn.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, ct);
+                // A WebSocket message can span multiple receive calls, even below 1 KiB.
+                await conn.SendAsync(Encoding.UTF8.GetBytes($"[{stamp},"), WebSocketMessageType.Text, false, ct);
+                await conn.SendAsync(Encoding.UTF8.GetBytes("0]"), WebSocketMessageType.Text, true, ct);
+                var nextState = await Read(conn);
+                Require(!string.IsNullOrEmpty(nextState) && host.Connected, "fragmented heartbeat retains the authenticated socket");
+                stamp = JsonDocument.Parse(nextState).RootElement.GetProperty("echo").GetInt64();
                 if (steering)
                 {
                     Require(!host.Input.Drain(_ => { }), "new connection reset");
@@ -169,6 +175,35 @@ namespace G7Pro
                 Require((await Read(again)).Contains("steering"), "same session re-pair");
                 await again.SendAsync(Encoding.UTF8.GetBytes("[0,0]"), WebSocketMessageType.Text, true, ct);
                 while (host.Connected) await Task.Delay(2, ct);
+                Require(host.LastDisconnect.Contains("4101"), "stale echo reason exposed without peer data");
+                while ((await Read(again)).Length > 0) { }
+                Require((int?)again.CloseStatus == 4101, "stale echo reason reaches the browser");
+                if (steering && showDashboard)
+                {
+                    async Task<ClientWebSocket> Pair()
+                    {
+                        var peer = await Connect(key);
+                        Require((await Read(peer)).Contains("steering"), "reconnected for framing check");
+                        await Read(peer);
+                        return peer;
+                    }
+                    async Task Expect(int reason)
+                    {
+                        while (host.Connected) await Task.Delay(2, ct);
+                        Require(host.LastDisconnect.Contains(reason.ToString()) && !host.LastDisconnect.Contains(key),
+                            $"expected {reason}, got {host.LastDisconnect}");
+                    }
+                    using var large = await Pair();
+                    await large.SendAsync(new byte[1024], WebSocketMessageType.Text, false, ct);
+                    await Expect(4107);
+                    using var background = await Pair();
+                    await background.CloseOutputAsync((WebSocketCloseStatus)4201, "ignored", ct);
+                    await Expect(4201);
+                    using var incomplete = await Pair();
+                    await incomplete.SendAsync(Encoding.UTF8.GetBytes("["), WebSocketMessageType.Text, false, ct);
+                    await Expect(4108);
+                    Console.WriteLine("PASS: fragmented messages, bounded size, stale echo, background close and incomplete-frame timeout");
+                }
             }
             finally { await host.StopAsync(); }
         }

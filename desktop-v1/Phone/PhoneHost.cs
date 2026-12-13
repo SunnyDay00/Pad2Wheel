@@ -104,6 +104,47 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
         finally { cert?.Dispose(); lifetime.Dispose(); }
     }
 
+    private volatile string lastDisconnect;
+    internal string LastDisconnect => lastDisconnect;
+
+    // ReceiveAsync returns a chunk, not necessarily a full WebSocket message. Reassemble
+    // only within the existing byte limit and the caller's original absolute deadline.
+    private static async ValueTask<ValueWebSocketReceiveResult> ReadMessage(WebSocket socket, byte[] data, CancellationToken token)
+    {
+        int used = 0;
+        while (true)
+        {
+            var part = await socket.ReceiveAsync(data.AsMemory(used), token);
+            if (part.MessageType != WebSocketMessageType.Text) return part;
+            used += part.Count;
+            if (part.EndOfMessage || used == data.Length)
+                return new ValueWebSocketReceiveResult(used, part.MessageType, part.EndOfMessage);
+        }
+    }
+
+    // Private WebSocket close codes only; never relay or log arbitrary peer messages.
+    private static string Describe(int code) => code switch
+    {
+        4101 => "回执超过 250 毫秒",
+        4102 => "回执顺序或时间异常",
+        4103 => "传感器事件积压",
+        4104 => "六轴数值或顺序异常",
+        4105 => "六轴采样中断",
+        4106 => "转角跳变",
+        4107 => "消息格式或长度异常",
+        4108 => "两秒未收到完整消息",
+        4109 => "电脑已停止配对",
+        4201 => "手机网页切到后台",
+        4202 => "手机页面离开",
+        4203 => "手机未及时收到电脑数据",
+        4204 => "手机未收到六轴数据",
+        4205 => "手机六轴事件停发",
+        4206 => "手机六轴事件积压",
+        4207 => "手机未获运动权限",
+        1000 => "手机关闭连接",
+        _ => "连接意外中断"
+    };
+
     private async Task Serve(HttpContext context)
     {
         var r = context.Request;
@@ -127,11 +168,14 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
         using var socket = await context.WebSockets.AcceptWebSocketAsync();
         using var token = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, context.RequestAborted);
         bool owns = false;
+        long pairedAt = 0, lastRx = 0, lastMotion = 0, waitingSince = 0;
+        int cause = 1006;
+        double echoAge = -1, sensorGap = -1;
         try
         {
             var data = new byte[1024];
             token.CancelAfter(5000);
-            var hello = await socket.ReceiveAsync(data.AsMemory(), token.Token);
+            var hello = await ReadMessage(socket, data, token.Token);
             if (!hello.EndOfMessage || hello.MessageType != WebSocketMessageType.Text) return;
             string supplied = System.Text.Encoding.UTF8.GetString(data, 0, hello.Count);
             bool byPin = supplied.Length == 8 && Volatile.Read(ref pinUsed) == 0 &&
@@ -143,7 +187,7 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
             }
             owns = true;
             Interlocked.Exchange(ref pinUsed, 1);
-            long pairedAt = Stopwatch.GetTimestamp();
+            pairedAt = Stopwatch.GetTimestamp();
             if (steering) Input.Interrupt();
             await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { key, steering, dashboard }),
                 WebSocketMessageType.Text, true, token.Token);
@@ -156,16 +200,27 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
                 long lastCenter = 0, lastEcho = 0, lastId = 0;
                 while (!send.IsCompleted && socket.State == WebSocketState.Open)
                 {
+                    waitingSince = Stopwatch.GetTimestamp();
                     token.CancelAfter(2000);
-                    var msg = await socket.ReceiveAsync(data.AsMemory(), token.Token);
+                    var msg = await ReadMessage(socket, data, token.Token);
                     long now = Stopwatch.GetTimestamp();
-                    if (!msg.EndOfMessage || msg.MessageType != WebSocketMessageType.Text) break;
+                    if (msg.MessageType == WebSocketMessageType.Close)
+                    {
+                        int peer = (int)(socket.CloseStatus ?? WebSocketCloseStatus.Empty);
+                        cause = peer is 1000 or >= 4201 and <= 4207 ? peer : 1006;
+                        break;
+                    }
+                    if (!msg.EndOfMessage || msg.MessageType != WebSocketMessageType.Text)
+                    { cause = 4107; break; }
+                    lastRx = now;
                     var packet = JsonSerializer.Deserialize<double[]>(data.AsSpan(0, msg.Count));
                     if (packet == null || packet.Length < 2 || !double.IsFinite(packet[0]) || packet[0] < 0 ||
-                        packet[0] > 9007199254740991L) break;
+                        packet[0] > 9007199254740991L) { cause = 4107; break; }
                     long echo = (long)packet[0];
                     double ahead = now * (1000.0 / Stopwatch.Frequency) - echo;
-                    if (echo < lastEcho || ahead < -1 || ahead >= 250) break;
+                    echoAge = ahead;
+                    if (ahead >= 250) { cause = 4101; break; }
+                    if (echo < lastEcho || ahead < -1) { cause = 4102; break; }
                     if (echo != lastEcho)
                     {
                         Volatile.Write(ref ping, Math.Max(0, (int)Math.Round(ahead)));
@@ -178,7 +233,7 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
                         // Accept the previous page's two-field press. New pages correlate
                         // each result and never replay an unacknowledged request.
                         double raw = packet.Length == 2 ? lastId + 1 : packet[2];
-                        if (!double.IsFinite(raw) || raw != Math.Truncate(raw) || raw < 1 || raw > 9007199254740991L) break;
+                        if (!double.IsFinite(raw) || raw != Math.Truncate(raw) || raw < 1 || raw > 9007199254740991L) { cause = 4107; break; }
                         if (raw <= lastId) continue;
                         lastId = (long)raw;
                         var next = new RemoteCenter(lastId, now, token.Token);
@@ -194,32 +249,61 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
                         }
                         continue;
                     }
-                    if (!steering || packet.Length != 11 || packet[1] != Math.Truncate(packet[1])) break;
+                    if (!steering || packet.Length != 11 || packet[1] != Math.Truncate(packet[1])) { cause = 4107; break; }
                     var frame = new PhoneSample((long)packet[1], packet[2], packet[3],
                         new(packet[4], packet[5], packet[6]), new(packet[7], packet[8], packet[9]), now, packet[10]);
-                    if (!double.IsFinite(frame.DispatchMs) || frame.DispatchMs is < -1 or >= 250) break;
-                    if (!frame.Valid || frame.Sequence <= lastSeq || frame.Time <= lastTime) break;
+                    if (!double.IsFinite(frame.DispatchMs) || frame.DispatchMs is < -1 or >= 250) { cause = 4103; break; }
+                    if (!frame.Valid || frame.Sequence <= lastSeq || frame.Time <= lastTime) { cause = 4104; break; }
                     if (lastSeq > 0)
                     {
                         double dt = frame.Time - lastTime;
-                        if (dt >= 250 || Math.Abs(frame.Angle - lastAngle) > 3 + 2.5 * dt) break;
+                        sensorGap = dt;
+                        if (dt >= 250) { cause = 4105; break; }
+                        if (Math.Abs(frame.Angle - lastAngle) > 3 + 2.5 * dt) { cause = 4106; break; }
                     }
+                    lastMotion = now;
                     lastSeq = frame.Sequence;
                     lastTime = frame.Time;
                     lastAngle = frame.Angle;
                     Input.Offer(frame);
                 }
             }
-            finally { token.Cancel(); press?.Cancel(); await send; }
+            finally
+            {
+                press?.Cancel();
+                token.Cancel();
+                try { await send; }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            }
         }
-        catch (Exception error) when (error is WebSocketException or OperationCanceledException or JsonException or IOException) { }
+        catch (JsonException) { cause = 4107; }
+        catch (OperationCanceledException)
+        {
+            if (lifetime.IsCancellationRequested) cause = 4109;
+            else if (waitingSince != 0 && Frame.Seconds(Stopwatch.GetTimestamp(), waitingSince) >= 1.99) cause = 4108;
+        }
+        catch (Exception error) when (error is WebSocketException or IOException) { }
         finally
         {
             if (owns)
             {
                 if (steering) Input.Interrupt();
+                long now = Stopwatch.GetTimestamp();
+                long Age(long at) => at == 0 ? -1 : (long)(Frame.Seconds(now, at) * 1000);
+                if (lifetime.IsCancellationRequested) cause = 4109;
+                lastDisconnect = $"{Describe(cause)}（{cause}）";
                 Volatile.Write(ref ping, -1);
                 Volatile.Write(ref occupied, 0);
+                // Neutralize input and release ownership before any diagnostic I/O.
+                Diagnostics.Write($"phone closed code={cause} steering={steering} durationMs={Age(pairedAt)} " +
+                    $"lastRxMs={Age(lastRx)} lastMotionMs={Age(lastMotion)} echoAgeMs={echoAge:F0} sensorGapMs={sensorGap:F0}");
+                if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                {
+                    using var limit = new CancellationTokenSource(150);
+                    var status = cause is >= 4101 and <= 4109 ? (WebSocketCloseStatus)cause : WebSocketCloseStatus.NormalClosure;
+                    try { await socket.CloseOutputAsync(status, "", limit.Token); }
+                    catch (Exception error) when (error is WebSocketException or OperationCanceledException or IOException or InvalidOperationException) { }
+                }
             }
         }
     }
