@@ -1,0 +1,1 @@
+{"Version":1,"Id":"new-pedals","Axes":[{"Key":"brake","Min":0,"Max":1},{"Key":"gas","Min":0,"Max":1}],"Buttons":["mode"]}

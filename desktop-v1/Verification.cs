@@ -64,6 +64,18 @@ internal static partial class Verification
             Render((FrameworkElement)window.Content, folder, "Stage1-首页-未回中预览.png");
             window.VerifyPage("pairing", preview);
             Render((FrameworkElement)window.Content, folder, "Stage1-首页-连接.png");
+            var previous = demo.Devices;
+            var pedal = new Extensions.Port("pipe","pedals",new(1,"pedals",[new("gas",0,4095),new("brake",0,1023)],[]));
+            var demoRig = DeviceMap.Default.Add(Source.Phone).Assign(Role.Steering,Source.Phone).Assign(Role.Dashboard,Source.Phone)
+                .Register([pedal]).Route(Role.Pedals,new Extensions.Binding(Role.Pedals,"pedals","gas",1),
+                    new Extensions.Binding(Role.Pedals,"pedals","brake",2))
+                .Route(Role.Auxiliary,new Extensions.Binding(Role.Auxiliary,"@pad","LT",3),new Extensions.Binding(Role.Auxiliary,"@pad","RT",2));
+            demo.SaveDevices(demoRig);
+            window.VerifyPage("devices",health);
+            Render((FrameworkElement)window.Content,folder,"Stage2-独立通道.png");
+            window.VerifyPage("home",health);
+            Render((FrameworkElement)window.Content,folder,"Stage2-手机与外设.png");
+            demo.SaveDevices(previous);
             TestDpi(window, health, folder, checks);
             demo.Save(demo.Settings with { Light = true });
             window.VerifyPage("settings", health);

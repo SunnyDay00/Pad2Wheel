@@ -1,5 +1,7 @@
 # Pad2Wheel
 
+**扩展测试分支**：[通用外设协议与示例](docs/INPUT-PROVIDERS.md) · [FH4 可选握把短震](docs/GRIP.md)。不要求购置外设。下面是先前版本记录。
+
 **第 1 阶段测试版**：[手机转向、独立仪表盘与验收清单](docs/STAGE1-PHONE.md)。首次仍用 G7 Pro。去「设备与通道」添加设备、选择用途，回「通用体感底座」连接、校准及回中。首次构建需联网还原 QRCoder。
 
 Pad2Wheel 用手机或 GameSir G7 Pro 体感模拟最高 900° 的方向盘。手机可独立显示输入仪表，也可选接 FH4 本机游戏数据。Windows 11 x64 上通过 vJoy 输出转向、油门、刹车和常用按键，主要测试 G7 Pro 的 2.4 GHz 无线接收器。

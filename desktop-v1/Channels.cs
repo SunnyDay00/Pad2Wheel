@@ -1,3 +1,4 @@
+using G7Pro.Extensions;
 using System.Diagnostics;
 using System.IO;
 using G7Probe;
@@ -11,7 +12,7 @@ internal sealed record ChannelSetup(
     string Steering = ChannelSetup.G7ProMotion,
     string Pedals = ChannelSetup.XInputTriggers,
     string Buttons = ChannelSetup.XInputButtons,
-    bool Dashboard = false, PhoneInput Phone = null)
+    bool Dashboard = false, PhoneInput Phone = null, Rack Rig = null)
 {
     internal const string Off = "off";
     internal const string PhoneMotion = "phone-imu";
@@ -58,8 +59,9 @@ internal interface IButtonSource
 // 合成层：每轮把踏板和按键两个通道读成一份 Pad。
 // 两个通道都在线才算手柄在线；任一通道认出多个设备都按「多个手柄」处理。
 // 离线通道的数值一律为 0，与 V1.3.1 读不到手柄时送出空手柄的做法一致。
-internal sealed class InputMixer(IPedalSource pedals, IButtonSource buttons)
+internal sealed class InputMixer(IPedalSource pedals, IButtonSource buttons, ExtensionBus bus = null)
 {
+    internal ExtensionBus Bus => bus;
     internal IPedalSource Pedals { get; } = pedals;
     internal IButtonSource Buttons { get; } = buttons;
 
@@ -72,6 +74,8 @@ internal sealed class InputMixer(IPedalSource pedals, IButtonSource buttons)
         pad = connected
             ? new Pad { Throttle = pedal.Throttle, Brake = pedal.Brake, Buttons = button.Buttons }
             : new Pad();
+        if (!connected || ambiguous) bus?.Reset();
+        else if (bus != null) return bus.Apply(now, ref pad, ref ambiguous);
         return connected;
     }
 }
@@ -91,7 +95,7 @@ internal static class Channels
         public void Open() { }
         public ButtonReading Read(long now) => new(true, false, 0);
     }
-    internal static (IMotionSource Motion, InputMixer Mixer) Create(ChannelSetup setup, bool wireless, XInputPad testPad = null)
+    internal static (IMotionSource Motion, InputMixer Mixer) Create(ChannelSetup setup, bool wireless, XInputPad testPad = null, Func<Port,LiveProvider> factory = null)
     {
         setup ??= ChannelSetup.Default;
         XInputPad pad = testPad;
@@ -109,13 +113,14 @@ internal static class Channels
             ChannelSetup.XInputButtons => SharedPad().Keys,
             _ => throw new UserIssue($"不认识的按键来源：{setup.Buttons}。")
         };
-        IMotionSource motion = setup.Steering switch
+        var bus = setup.Rig == null ? null : new ExtensionBus(setup.Rig, setup.Rig.Triggers ? SharedPad() : null, factory);
+        IMotionSource motion = (IMotionSource)bus?.Steering ?? setup.Steering switch
         {
             ChannelSetup.PhoneMotion when setup.Phone != null => setup.Phone,
             ChannelSetup.G7ProMotion => new G7ProMotionSource(wireless),
             _ => throw new UserIssue($"不认识的转向来源：{setup.Steering}。")
         };
-        return (motion, new InputMixer(pedals, buttons));
+        return (motion, new InputMixer(pedals, buttons, bus));
     }
 }
 

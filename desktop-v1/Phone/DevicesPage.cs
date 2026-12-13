@@ -17,12 +17,12 @@ internal sealed partial class MainWindow
     {
         Source.G7 => "G7 Pro · 体感",
         Source.Pad => "XInput 手柄",
-        Source.Phone => "手机",
+        Source.Phone => "手机", Source.External => "外设",
         _ => "未分配"
     };
     private static string RoleName(Role role) => role switch
     {
-        Role.Steering => "转向", Role.Pedals => "油门 / 刹车", Role.Buttons => "按键", _ => "仪表盘"
+        Role.Steering => "转向", Role.Pedals => "油门 / 刹车", Role.Buttons => "按键", Role.Auxiliary => "换挡与辅助", _ => "仪表盘"
     };
     private static string Capabilities(Source source) => string.Join("  ·  ",
         DeviceMap.Roles.Where(r => DeviceMap.Can(source, r)).Select(RoleName));
@@ -50,9 +50,10 @@ internal sealed partial class MainWindow
             editControls.Add(b);
             return b;
         }
+        Add(rack, Edit($"＋ 外设库  ·  {Map.Hardware.Ports.Length}", PortsPanel), 884, 13, 210, 43);
         if (DeviceMap.Supported.Any(s => !Map.Has(s)))
             Add(rack, Edit("＋ 添加设备", AddDevice, true), 1112, 13, 195, 43);
-        else Add(rack, Text("已添加所有可用类型", 15, colors.Good), 1112, 26, 210);
+        else Add(rack, Text("内置来源已添加", 15, colors.Good), 1112, 26, 210);
         int i = 0;
         foreach (var device in DeviceMap.Supported.Where(Map.Has))
         {
@@ -71,23 +72,30 @@ internal sealed partial class MainWindow
         Add(routes, Text("用途", 15, colors.Muted), 553, 28, 246);
         foreach (var role in DeviceMap.Roles)
         {
-            int y = 65 + (int)role * 96;
+            int y = 61 + (int)role * 80;
             Source current = Map[role];
             bool required = role == Role.Steering;
             bool aux = role == Role.Dashboard;
-            var row = Panel(routes, 22, y, 808, 81, darkInset:true);
-            Add(row, Text(RoleName(role), 18, strong:true), 18, 25, 160);
-            var choose = Edit((current != Source.None ? DeviceName(current) : required ? "请选择转向来源" : "未启用") + "     ▾",
+            var row = Panel(routes, 22, y, 808, 70, darkInset:true);
+            Add(row, Text(RoleName(role), 18, strong:true), 18, 22, 160);
+            var choose = Edit((required && current == Source.None ? "请选择转向来源" : Short(Assignment(role),26)) + "     ▾",
                 () => SelectSource(role), required && current == Source.None);
             System.Windows.Automation.AutomationProperties.SetName(choose, RoleName(role) + "来源：" + choose.Content);
-            Add(row, choose, 190, 16, 295, 48);
+            Add(row, choose, 190, 11, 295, 48);
             string summary = current == Source.None ? required ? "必选 · 当前不能启动" : aux ? "不发送仪表数据" : "保持中性，不读取" :
                 role switch { Role.Steering => phoneSteering ? "手机陀螺仪" : "2.4G 体感", Role.Pedals => "RT 油门  /  LT 刹车",
                     Role.Buttons => "手柄按键", _ => "状态显示与回中" };
-            Add(row, Text(summary, 16, current == Source.None ? required ? colors.Warm : colors.Muted : colors.Ready), 530, 27, 264);
-            if (!aux) Add(routes, new Border { Background = colors.Edge }, 830, y + 40, 49, 2);
+            if (role == Role.Auxiliary && current == Source.None) summary = "不额外映射";
+            if (current == Source.External)
+            {
+                var links = Map.Hardware.Routes.Where(r => r.Role == role).ToArray();
+                summary = links.Length > 2 ? $"自定义 · {links.Length} 项映射" :
+                    string.Join("  ",links.Select(r => Short(r.Input,8) + "→" + Target(role,r.Output)));
+            }
+            Add(row, Text(summary, 16, current == Source.None ? required ? colors.Warm : colors.Muted : colors.Ready), 510, 15, 282, 49);
+            if (!aux) Add(routes, new Border { Background = colors.Edge }, 830, y + 35, 49, 2);
         }
-        Add(routes, new Border { Background = colors.Edge }, 878, 105, 2, 194);
+        Add(routes, new Border { Background = colors.Edge }, 878, 96, 2, 320);
         Add(routes, new Border { Background = colors.Accent }, 879, 201, 52, 2);
         Add(routes, Text("›", 36, colors.Accent), 926, 170, 35, 59);
         var output = Panel(routes, 962, 89, 344, 225, true);
@@ -95,7 +103,7 @@ internal sealed partial class MainWindow
         Add(output, Text("虚拟方向盘", 22, strong:true, align:TextAlignment.Center), 0, 95, 344);
         Add(output, Text(Map.CanStart ? "vJoy  /  设备 1" : "缺少转向来源", 17, Map.CanStart ? colors.Ready : colors.Warm,
             align:TextAlignment.Center), 0, 145, 344);
-        Add(routes, Text("仪表为辅助通道，不参与方向盘合成。", 16, colors.Muted), 961, 379, 352, 58);
+        Add(routes, Text("仪表盘只读。可在换挡与辅助中将轴或按键映射到 vJoy 按键。", 16, colors.Muted), 961, 351, 352, 90);
         Add(routes, Text(Locked ? "连接中不能改动来源。请先在首页安全停止并关闭配对。" :
             store.InvalidDevices ? "原设备配置无效，已暂停启动。请重新添加设备并分配来源。" :
             "选中单个通道即可更换来源。分配会自动保存，移除来源不会自动改用别的设备。", 16,
@@ -150,6 +158,8 @@ internal sealed partial class MainWindow
         var dialog = Dialog("移除 " + DeviceName(device), 500, 236);
         var body = (Canvas)dialog.Content;
         string uses = string.Join("、", DeviceMap.Roles.Where(r => Map[r] == device).Select(RoleName));
+        if (device == Source.Pad && Map.Hardware.Triggers)
+            uses = (uses.Length > 0 ? uses + "、" : "") + "LT / RT 辅助映射";
         Add(body, Text(uses.Length == 0 ? "这只设备未分配用途。确认移除？" : "以下通道会取消分配：" + uses + "。不会替换为其他设备。",16), 24, 75, 450, 70);
         Add(body, Action("取消", dialog.Close), 239, 163, 103, 43);
         Add(body, Action("确认移除", () => { SaveMap(Map.Remove(device)); dialog.Close(); }, true), 354, 163, 122, 43);
@@ -158,7 +168,7 @@ internal sealed partial class MainWindow
 
     private void SelectSource(Role role)
     {
-        var dialog = Dialog("分配来源  /  " + RoleName(role), 502, 361);
+        var dialog = Dialog("分配来源  /  " + RoleName(role), 502, 423);
         var body = (Canvas)dialog.Content;
         int y = 69;
         foreach (var source in DeviceMap.Supported.Where(d => DeviceMap.Can(d, role)))
@@ -173,9 +183,14 @@ internal sealed partial class MainWindow
             Add(body, button, 23, y, 455, 53);
             y += 63;
         }
-        Add(body, Action(role == Role.Steering ? "取消分配（将无法启动）" : "不启用此通道",
+        if (role != Role.Dashboard)
+        {
+            Add(body,Action("自定义外设与映射  ›",()=>{dialog.Close(); EditRoutes(role);},Map[role] == Source.External),23,y,455,53);
+            y += 63;
+        }
+        Add(body, Action(role == Role.Steering ? "取消分配（将无法启动）" : role == Role.Auxiliary ? "沿用主按键（取消额外映射）" : "不启用此通道",
             () => { SaveMap(Map.Assign(role, Source.None)); dialog.Close(); }, Map[role] == Source.None), 23, y, 455, 53);
-        Add(body, Text("只有此通道会变动，其他分配不受影响。", 15, colors.Muted), 24, 293, 465, 44);
+        Add(body, Text(role == Role.Pedals && Map.Hardware.Triggers ? "改回手柄或关闭油刹会移除 LT / RT 辅助映射。" : "先登记外设、在首页识别，再按控件分配。", 15, colors.Muted), 24, 337, 465, 68);
         dialog.ShowDialog();
     }
 

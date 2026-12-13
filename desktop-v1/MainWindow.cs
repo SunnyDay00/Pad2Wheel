@@ -329,7 +329,7 @@ internal sealed partial class MainWindow : Window
 
     private void Home()
     {
-        string RouteName(Role role) => Map[role] == Source.None && role != Role.Steering ? "关闭" : DeviceName(Map[role]);
+        string RouteName(Role role) => Short(Assignment(role),13);
         TitleAt("通用体感底座", string.Join("     ·     ", DeviceMap.Roles.Select(role => RoleName(role) + "  /  " + RouteName(role))));
         homeStart = Action("启动", StartOrStop, true);
         Add(canvas, homeStart, 1150, 23, 207, 52);
@@ -339,7 +339,8 @@ internal sealed partial class MainWindow : Window
             Add(canvas, phoneLink, 932, 23, 200, 52);
         }
         else Add(canvas, Action("＋  添加设备", () => Navigate("devices")), 932, 23, 200, 52);
-        if (Map.Pedals == Source.Pad || Map.Buttons == Source.Pad)
+        if (Map.Hardware.Ports.Length > 0) Add(canvas, Action("外设连接与校准", ProbePorts), 516, 23, 182, 52);
+        if (Map.Pedals == Source.Pad || Map.Buttons == Source.Pad || Map.Hardware.Triggers)
         {
             grip = Action("FH4 握把短震", GripPanel);
             Add(canvas, grip, 715, 23, 198, 52);
@@ -364,6 +365,7 @@ internal sealed partial class MainWindow : Window
         Add(stage, liveNote, 229, 523, 585, 52);
         if (Map.Steering == Source.G7) Add(stage, Action("60° 手持快速校准", Calibrate), 24, 524, 186, 38);
         else if (phoneSteering) Add(stage, Text("手机校准  /  摆正后回中", 15, colors.Muted), 24, 534, 204, 43);
+        else if (Map.Steering == Source.External) Add(stage, Text("绝对轴  /  摆正后回中", 15, colors.Muted), 24, 534, 204, 43);
         else Add(stage, Action("指定转向来源", () => Navigate("devices")), 24, 524, 186, 38);
         Add(stage, Text($"Ctrl + Alt + {store.Settings.Hotkey}", 12, colors.Muted, digits: true), 861, 497, 120);
         homeCenter = Action("一键回中", () => engine.Request("center"), true);
@@ -387,7 +389,7 @@ internal sealed partial class MainWindow : Window
         }
 
         Canvas pedals = Panel(canvas, 1047, 101, 313, 263, true);
-        Add(pedals, Text("扳机行程", 19, strong: true), 20, 22, 180);
+        Add(pedals, Text(Map.Pedals == Source.External ? "踏板行程" : "扳机行程", 19, strong: true), 20, 22, 180);
         brake = Pedal(pedals, true, 70);
         throttle = Pedal(pedals, false, 157);
         Canvas rates = Panel(canvas, 1047, 377, 313, 273);
@@ -395,7 +397,7 @@ internal sealed partial class MainWindow : Window
         inputRate = Text("—", 30, digits: true);
         outputRate = Text("—", 30, colors.Accent, digits: true);
         var readouts = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
-        foreach (var (caption, readout) in new[] { (phoneSteering ? "手机处理频率" : "手柄处理频率", inputRate), ("方向盘实际输出", outputRate) })
+        foreach (var (caption, readout) in new[] { (phoneSteering ? "手机处理频率" : Map.Steering == Source.External ? "外设处理频率" : "手柄处理频率", inputRate), ("方向盘实际输出", outputRate) })
         {
             var column = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
             column.Children.Add(Text(caption, 13, colors.Muted));
@@ -578,6 +580,8 @@ internal sealed partial class MainWindow : Window
             ? "进入控制设置，选择方向盘并分别绑定三条轴" : "在游戏内选择虚拟方向盘并按顺序绑定", 13, colors.Muted),
             24, 63, 477);
         var rows = BindingRows(forza);
+        if (Map.Steering == Source.External) rows[0].Input = "转动外设绝对轴";
+        if (Map.Pedals == Source.External) { rows[1].Input = "外设油门"; rows[2].Input = "外设刹车"; }
         var count = Text("", 14, colors.Good, align: TextAlignment.Right);
         var progress = new ProgressBar { Minimum = 0, Maximum = rows.Length, Background = colors.Edge, Foreground = colors.Good, BorderThickness = new Thickness(0) };
         Add(binding, count, 372, 26, 131);
@@ -614,7 +618,7 @@ internal sealed partial class MainWindow : Window
         {
             Canvas hint = Panel(binding, 25, 618, 477, 61, darkInset: true);
             Add(hint, Text("完成绑定后，用键盘 X 保存。", 15, colors.Accent, strong: true), 15, 9, 447);
-            Add(hint, Text("按手柄默认布局，B 升挡、X 降挡。使用导入配置时按 Esc 返回。", 12, colors.Muted), 15, 35, 450);
+            Add(hint, Text(Map[Role.Auxiliary] == Source.External ? "已自定义辅助映射，请按 vJoy 键号核对游戏内功能。" : "按手柄默认布局，B 升挡、X 降挡。使用导入配置时按 Esc 返回。", 12, colors.Muted), 15, 35, 450);
         }
         else
             Add(binding, Text(truck ? "独立 X/Y/Z 三轴，首次实机绑定待确认。" : "先绑定三轴，再按游戏提示补齐其他按键。",
@@ -778,6 +782,7 @@ internal sealed partial class MainWindow : Window
             engine.Start(true, Map.Bind(phoneHost.Input));
             return;
         }
+        if (Map.Steering == Source.External) { engine.Start(true,Map.Bind(null)); return; }
         if (!ServiceAccess.Admin)
         {
             try { ServiceAccess.RelaunchElevated("--start"); closing = true; Close(); }
@@ -900,7 +905,7 @@ internal sealed partial class MainWindow : Window
         if (page == "home")
         {
             homeStart.Content = s.Running ? "安全停止" : !Map.CanStart ? "分配转向" :
-                phoneSteering ? phoneHost?.Connected == true ? "启动手机转向" : "扫码连接手机" : "连接并启动手柄";
+                phoneSteering ? phoneHost?.Connected == true ? "启动手机转向" : "扫码连接手机" : Map.Steering == Source.External ? "启动外设转向" : "连接并启动手柄";
             homeStart.IsEnabled = !changingHost && !clearing;
             if (grip != null)
             {
@@ -910,7 +915,7 @@ internal sealed partial class MainWindow : Window
             homeCenter.IsEnabled = s.Fresh && s.Stage >= 3;
         }
         string connection = !Map.CanStart ? "缺少转向来源" : s.Ambiguous ? "手柄冲突" :
-            s.Fresh ? phoneSteering ? "手机已连接" : "2.4G 已连接" :
+            s.ExternalIssue != null ? "等待外设" : s.Fresh ? phoneSteering ? "手机已连接" : Map.Steering == Source.External ? "外设已连接" : "2.4G 已连接" :
             s.Running ? s.MotionReady ? "等待手柄" : phoneSteering ? "等待手机数据" : "等待体感数据" :
             phoneSteering ? phoneHost?.Connected == true ? "手机已配对" : "手机未连接" : "未读取手柄";
         Set(connected, "● " + connection, s.Fresh ? colors.Good : colors.Muted);
@@ -940,6 +945,7 @@ internal sealed partial class MainWindow : Window
         PedalValue(throttleBar, s.Throttle);
         string note = s.Message;
         if (s.Running && s.Ambiguous) note = "多个手柄或插槽已变更，已暂停。请只保留一只 XInput 手柄并重新启动。";
+        else if (s.Running && s.ExternalIssue != null) note = s.ExternalIssue + "。请点外设连接与校准重连，恢复后手动回中。";
         else if (s.Running && s.MotionReady && !s.PadReady && !s.Fresh)
             note = "缺少已分配的 XInput 手柄，已暂停。请检查手柄或在设备页关闭不需要的通道。";
         else if (!s.Running && !Map.CanStart) note = "请先到「设备与通道」分配转向。";
