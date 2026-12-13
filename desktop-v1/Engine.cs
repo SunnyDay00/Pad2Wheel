@@ -25,6 +25,7 @@ internal sealed record StopReport(bool Neutral, bool Service, bool Released, str
 
 internal sealed class Engine
 {
+    internal readonly RaceHub Race = new();
     private readonly ConcurrentQueue<string> requests = new();
     private CancellationTokenSource cancellation;
     private Task<StopReport> worker;
@@ -105,6 +106,7 @@ internal sealed class Engine
 
             var phone = motion as PhoneInput;
             var session = new DriveSession(phone != null);
+            using var race = Race.Run(() => State, token);
             var foreground = new Foreground();
             Func<string> foregroundExecutable = foreground.Executable;
             var inputRate = new Rate();

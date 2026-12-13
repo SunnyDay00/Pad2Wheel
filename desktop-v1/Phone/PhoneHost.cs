@@ -14,7 +14,7 @@ using G7Probe;
 
 namespace G7Pro;
 
-internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetry> snapshot, Action<RemoteCenter> dashboardCenter, bool dashboard = true)
+internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetry> snapshot, Action<RemoteCenter> dashboardCenter, bool dashboard = true, RaceHub raceHub = null)
 {
     internal const int Port = 38671;
     private volatile bool raceEnabled;
@@ -362,7 +362,7 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
 
     private async Task SendDashboard(WebSocket socket, CancellationToken token, Feedback feedback, Func<RemoteCenter> latestCenter)
     {
-        using var feed = new RaceFeed();
+        using var demand = raceHub?.Dashboard();
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
         do
         {
@@ -372,8 +372,7 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
             if (steering && view.Running && view.FrameAt < feedback.Gate)
                 view = new Telemetry("等待当前连接的转向数据", 3, true, CenterHint: "input");
             var center = latestCenter();
-            var race = RaceEnabled ? feed.Poll(view, true, Stopwatch.GetTimestamp()) : null;
-            if (race == null) feed.Dispose();
+            var race = demand?.Read(RaceEnabled);
             long echo = Feedback.Millis(Stopwatch.GetTimestamp());
             Volatile.Write(ref feedback.SentMs, echo);
             long hold = feedback.Hold;

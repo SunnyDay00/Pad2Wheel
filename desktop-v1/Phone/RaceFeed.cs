@@ -1,13 +1,15 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using G7Probe;
 using System.Net;
 using System.Net.Sockets;
 
 namespace G7Pro;
 
-// Optional display-only FH4 Data Out. No control-thread reads, no vibration and no forwarding.
+// One worker owns FH4 Data Out. The control loop and the phone never wait on it.
 internal sealed record RaceStatus(string State, int? Kmh = null, int? Rpm = null, int? Limit = null, int? Gear = null);
-internal readonly record struct RacePacket(uint Timestamp, RaceStatus Status)
+internal readonly record struct RacePacket(uint Timestamp, RaceStatus Status, float Speed = 0, float Slip = 0)
 {
     internal static bool TryRead(ReadOnlySpan<byte> data, out RacePacket value)
     {
@@ -26,13 +28,20 @@ internal readonly record struct RacePacket(uint Timestamp, RaceStatus Status)
         if (!float.IsFinite(speed) || speed is < 0 or > 180 || gear > 11 ||
             !float.IsFinite(limit) || limit is < 1 or > 50000 ||
             !float.IsFinite(rpm) || rpm is < 0 or > 50000 || rpm > limit * 1.3f) return false;
+        float slip = 0;
+        for (int offset = 180; offset < 196; offset += 4)
+        {
+            float wheel = Math.Abs(BinaryPrimitives.ReadSingleLittleEndian(data[offset..]));
+            if (!float.IsFinite(wheel) || wheel > 200) return false;
+            slip = Math.Max(slip, wheel);
+        }
         value = new(timestamp, new RaceStatus("live", (int)Math.Round(speed * 3.6),
-            (int)Math.Round(rpm), (int)Math.Round(limit), gear));
+            (int)Math.Round(rpm), (int)Math.Round(limit), gear), speed, slip);
         return true;
     }
 }
 
-// Owned and disposed by one authenticated dashboard session, polled at the display cadence.
+// Shared by the optional dashboard and independently confirmed left grip.
 // Busy or malformed telemetry is never a reason to interrupt steering.
 internal sealed class RaceFeed(int port = RaceFeed.Port) : IDisposable
 {
@@ -43,6 +52,7 @@ internal sealed class RaceFeed(int port = RaceFeed.Port) : IDisposable
     private RaceStatus current = Waiting;
     private long receivedAt, lastPoll, retryAfter;
     private uint? timestamp;
+    internal RacePacket? Latest { get; private set; }
     internal IPEndPoint Endpoint => receiver?.LocalEndPoint as IPEndPoint;
     private static bool Expired(long now, long before) => now - before >= Stopwatch.Frequency / 4;
     internal RaceStatus Poll(Telemetry view, bool enabled, long now)
@@ -73,6 +83,7 @@ internal sealed class RaceFeed(int port = RaceFeed.Port) : IDisposable
                 if (!RacePacket.TryRead(buffer.AsSpan(0, size), out var packet)) continue;
                 if (packet.Status.State == "paused")
                 {
+                    Latest = null;
                     current = packet.Status;
                     timestamp = packet.Timestamp;
                     receivedAt = now;
@@ -80,12 +91,14 @@ internal sealed class RaceFeed(int port = RaceFeed.Port) : IDisposable
                 }
                 // A replay does not extend freshness. Signed deltas allow uint wrap.
                 if (timestamp is { } prior && unchecked((int)(packet.Timestamp - prior)) <= 0) continue;
+                Latest = packet;
                 current = packet.Status;
                 timestamp = packet.Timestamp;
                 receivedAt = now;
             }
             if (timestamp.HasValue && Expired(now, receivedAt))
             {
+                Latest = null;
                 current = new("stale");
                 if (now - receivedAt >= 2 * Stopwatch.Frequency) Dispose(); // allow a restarted game clock
             }
@@ -103,7 +116,206 @@ internal sealed class RaceFeed(int port = RaceFeed.Port) : IDisposable
         receiver?.Dispose();
         receiver = null;
         timestamp = null;
+        Latest = null;
         retryAfter = receivedAt = lastPoll = 0;
         current = Waiting;
+    }
+}
+
+// Adapted from m1-wheel/FH4-震动试验-Xbox/Trial.cs. Clock unit: milliseconds.
+internal sealed class RumbleEffects
+{
+    private readonly Action<double, double> send;
+    private bool hadData, slipping, pulsing;
+    private long latest, pulseEnd, nextSlip, nextShift;
+    private uint previousTimestamp;
+    private int previousGear;
+    internal int Shifts { get; private set; }
+    internal int Slips { get; private set; }
+
+    internal RumbleEffects(Action<double, double> send) { this.send = send; }
+
+    internal void Feed(RacePacket frame, long now)
+    {
+        if (frame.Status.State != "live") { Reset(); return; }
+        Tick(now);
+        if (hadData && unchecked((int)(frame.Timestamp - previousTimestamp)) <= 0) return;
+
+        bool shift = hadData && previousGear > 0 && previousGear < 11
+            && frame.Status.Gear.Value > 0 && frame.Status.Gear.Value < 11 && frame.Status.Gear.Value != previousGear;
+        previousTimestamp = frame.Timestamp;
+        previousGear = frame.Status.Gear.Value;
+        latest = now;
+        hadData = true;
+        if (frame.Speed < 3) { StopPulse(); slipping = false; return; }
+
+        if (frame.Slip < 0.95f) slipping = false;
+        if (shift && now >= nextShift)
+        {
+            nextShift = now + 200;
+            Pulse(now, 0.16, 0, 90);
+            Shifts++;
+        }
+        else if (!pulsing && !slipping && now >= nextSlip && frame.Slip > 1.15f)
+        {
+            slipping = true;
+            nextSlip = now + 450;
+            Pulse(now, 0.20, 0, 120);
+            Slips++;
+        }
+    }
+
+    internal void Tick(long now)
+    {
+        if (hadData && now - latest >= 200) Reset();
+        else if (pulsing && now >= pulseEnd) StopPulse();
+    }
+
+    internal void Reset()
+    {
+        hadData = false;
+        slipping = false;
+        StopPulse();
+    }
+
+    private void Pulse(long now, double left, double right, int duration)
+    {
+        pulsing = true;
+        pulseEnd = now + duration;
+        send(left, right);
+    }
+
+    private void StopPulse()
+    {
+        if (!pulsing) return;
+        send(0, 0);
+        pulsing = false;
+    }
+}
+
+// XInput has no stable serial number. Require the sole slot and an explicit A/B
+// gesture every session. A missing or ambiguous reading revokes the grant.
+internal sealed class RaceHub(int port = RaceFeed.Port, Func<int> soleSlot = null, Func<uint,ushort,uint> motor = null)
+{
+    private int CurrentSlot() => soleSlot?.Invoke() ?? Pad.Single(Pad.ReadSlot, out _);
+    private volatile IPEndPoint endpoint;
+    internal IPEndPoint Endpoint => endpoint;
+    private volatile RaceStatus status = new("waiting");
+    private volatile int slot = -1;
+    private int subscribers;
+    internal bool Armed => slot >= 0;
+    internal string State => status.State;
+    internal void Arm(int target)
+    {
+        if (target is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(target));
+        slot = target;
+    }
+    internal void Disarm() => slot = -1;
+    internal Demand Dashboard() => new(this);
+    internal sealed class Demand(RaceHub hub) : IDisposable
+    {
+        private bool subscribed;
+        internal RaceStatus Read(bool enabled)
+        {
+            if (subscribed != enabled)
+            {
+                subscribed = enabled;
+                Interlocked.Add(ref hub.subscribers, enabled ? 1 : -1);
+            }
+            return enabled ? hub.status : null;
+        }
+        public void Dispose() => Read(false);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Motors { public ushort Left, Right; }
+    [DllImport("xinput1_4.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern uint XInputSetState(uint index, ref Motors motors);
+
+    internal static bool Safe(Telemetry view, long now) => view.Running && view.Live && view.Fresh &&
+        view.Stage == 4 && !view.Ambiguous && view.PadReady && view.Game == "fh4" &&
+        string.Equals(view.Foreground, "ForzaHorizon4.exe", StringComparison.OrdinalIgnoreCase) &&
+        view.FrameAt > 0 && Frame.Seconds(now, view.FrameAt) is >= 0 and < 0.20;
+
+    internal IDisposable Run(Func<Telemetry> read, CancellationToken token) => new Worker(this, read, token);
+    private sealed class Worker : IDisposable
+    {
+        private readonly CancellationTokenSource stop;
+        private readonly Task task;
+        internal Worker(RaceHub hub, Func<Telemetry> read, CancellationToken token)
+        {
+            stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            task = Task.Factory.StartNew(() => hub.Loop(read, stop.Token), CancellationToken.None,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        public void Dispose()
+        {
+            stop.Cancel();
+            task.GetAwaiter().GetResult();
+            stop.Dispose();
+        }
+    }
+
+    private void Loop(Func<Telemetry> read, CancellationToken token)
+    {
+        using var receiver = new RaceFeed(port);
+        int active = -1;
+        uint? observed = null;
+        var effects = new RumbleEffects((left, right) =>
+        {
+            if (left > 0 && (active < 0 || active != slot || token.IsCancellationRequested ||
+                !Safe(read(), Stopwatch.GetTimestamp()) || CurrentSlot() != active))
+                throw new InvalidOperationException("手柄或游戏状态已改变。");
+            if (active < 0) return;
+            var motors = new Motors { Left = (ushort)Math.Round(Math.Clamp(left, 0, .20) * ushort.MaxValue) };
+            uint result = motor?.Invoke((uint)active, motors.Left) ?? XInputSetState((uint)active, ref motors);
+            if (result != 0 && !(left == 0 && result == 1167)) throw new InvalidOperationException("XInput " + result);
+        });
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                var view = read();
+                long now = Stopwatch.GetTimestamp();
+                try
+                {
+                    int requested = slot;
+                    if (active != requested) { effects.Reset(); active = requested; }
+                    if (active >= 0 && CurrentSlot() != active)
+                    {
+                        effects.Reset();
+                        Disarm();
+                        active = -1;
+                    }
+                    status = receiver.Poll(view, active >= 0 || Volatile.Read(ref subscribers) > 0, now);
+                    if (port == 0) endpoint = receiver.Endpoint;
+                    if (active >= 0 && Safe(view, now) && receiver.Latest is { } packet)
+                    {
+                        if (observed != packet.Timestamp) effects.Feed(packet, Environment.TickCount64);
+                        else effects.Tick(Environment.TickCount64);
+                    }
+                    else effects.Reset();
+                }
+                catch (Exception error) when (error is UserIssue or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException)
+                {
+                    Disarm();
+                    Diagnostics.Write("XInput feedback disabled", error);
+                    effects.Reset();
+                    active = -1;
+                }
+                observed = receiver.Latest?.Timestamp;
+                token.WaitHandle.WaitOne(active >= 0 ? 8 : 25);
+            }
+        }
+        catch (Exception error) { Diagnostics.Write("FH4 feedback stopped", error); }
+        finally
+        {
+            Disarm();
+            try { effects.Reset(); }
+            catch (Exception error) { Diagnostics.Write("XInput stop not confirmed", error); }
+            status = new("waiting");
+            endpoint = null;
+        }
     }
 }

@@ -339,6 +339,12 @@ internal sealed partial class MainWindow : Window
             Add(canvas, phoneLink, 932, 23, 200, 52);
         }
         else Add(canvas, Action("＋  添加设备", () => Navigate("devices")), 932, 23, 200, 52);
+        if (Map.Pedals == Source.Pad || Map.Buttons == Source.Pad)
+        {
+            grip = Action("FH4 握把短震", GripPanel);
+            Add(canvas, grip, 715, 23, 198, 52);
+        }
+        else grip = null;
         Canvas stage = Panel(canvas, 25, 101, 1006, 587, true);
         Add(stage, Text("实时转向", 19, strong: true), 23, 23, 200);
         var profile = store.Games.FirstOrDefault(g => g.Id == Snapshot?.Game) ?? Current;
@@ -896,6 +902,11 @@ internal sealed partial class MainWindow : Window
             homeStart.Content = s.Running ? "安全停止" : !Map.CanStart ? "分配转向" :
                 phoneSteering ? phoneHost?.Connected == true ? "启动手机转向" : "扫码连接手机" : "连接并启动手柄";
             homeStart.IsEnabled = !changingHost && !clearing;
+            if (grip != null)
+            {
+                grip.Content = engine.Race.Armed ? engine.Race.State == "busy" ? "端口忙 · 关闭短震" : "关闭 FH4 短震" : "FH4 握把短震";
+                grip.IsEnabled = engine.Race.Armed || s.Fresh;
+            }
             homeCenter.IsEnabled = s.Fresh && s.Stage >= 3;
         }
         string connection = !Map.CanStart ? "缺少转向来源" : s.Ambiguous ? "手柄冲突" :
