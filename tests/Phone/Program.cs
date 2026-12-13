@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Security.Cryptography;
 using G7Probe;
+using G7Pro.Extensions;
 
 namespace G7Probe
 {
@@ -22,9 +23,31 @@ namespace G7Pro
         {
             if (!ok) throw new InvalidOperationException(label);
         }
+        static void TestProviderContract()
+        {
+            var axes = new Dictionary<string, double> { ["turn"] = -1, ["RT"] = 1 };
+            var buttons = new Dictionary<string, byte> { ["A"] = 1, ["B"] = 0 };
+            var clock = new SampleClock(300, 7, 42.5);
+            var sample = new ProviderSample(clock, SourceHealth.Ready, axes, buttons, new RawMotion(new Frame(300, default, default), 450));
+            axes["RT"] = 0;
+            buttons["A"] = 0;
+            Require(sample.Axes["RT"] == 1 && sample.Buttons["A"] == 1 && sample.Clock == clock &&
+                sample.Motion?.CumulativeDegrees == 450 && default(ShifterHandbrakeBinding).Source == AuxiliarySource.FollowMainController,
+                "reserved provider snapshots preserve clocks and motion without changing defaults");
+            foreach (var invalid in new[] { -1.1, 1.01, double.NaN, double.PositiveInfinity, 0 })
+            {
+                axes["RT"] = invalid;
+                if (invalid == 0) buttons["B"] = 2;
+                try { _ = new ProviderSample(clock, SourceHealth.Ready, axes, buttons); }
+                catch (ArgumentOutOfRangeException) { continue; }
+                throw new InvalidOperationException("invalid provider input accepted");
+            }
+        }
+
         static async Task Main()
         {
             List<string> proof = [];
+            TestProviderContract();
             TestMotion(proof);
             TestShutdown(proof);
             TestChannels(proof);
