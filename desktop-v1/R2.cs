@@ -71,8 +71,25 @@ internal sealed class Gauge : FrameworkElement
 {
     private static readonly BitmapImage Wheel = new(new Uri("pack://application:,,,/Assets/Wheel.png"));
     private readonly Colorset colors;
-    internal double Angle { get; set; }
-    internal int Range { get; set; } = 900;
+    private readonly RotateTransform wheelPose = new(0, 304, 304);
+    private readonly RotateTransform markerPose = new(0, 304, 304);
+    private double degrees;
+    private int range = 900;
+    internal double Angle
+    {
+        get => degrees;
+        set
+        {
+            degrees = value;
+            wheelPose.Angle = value % 360;
+            markerPose.Angle = Math.Clamp(value / (range / 2.0), -1, 1) * 120;
+        }
+    }
+    internal int Range
+    {
+        get => range;
+        set { if (range == value) return; range = value; Angle = degrees; InvalidateVisual(); }
+    }
     internal Gauge(Colorset palette) => colors = palette;
     private static Point PointAt(double radius, double angle)
     {
@@ -99,11 +116,12 @@ internal sealed class Gauge : FrameworkElement
         }
         dc.DrawGeometry(null, new Pen(colors.Edge, 1), arc);
         dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(85, 0, 0, 0)), null, new Point(304, 510), 216, 19);
-        dc.PushTransform(new RotateTransform(Angle % 360, 304, 304));
+        dc.PushTransform(wheelPose);
         dc.DrawImage(Wheel, new Rect(0, 0, 608, 608));
         dc.Pop();
-        double arcAngle = Math.Clamp(Angle / (Range / 2.0), -1, 1) * 120;
-        dc.DrawLine(new Pen(colors.Accent, 2.8), PointAt(257, arcAngle), PointAt(284, arcAngle));
+        dc.PushTransform(markerPose);
+        dc.DrawLine(new Pen(colors.Accent, 2.8), PointAt(257, 0), PointAt(284, 0));
+        dc.Pop();
         Digits(dc, "0°", 0, colors.Accent);
         foreach (int factor in new[] { -5, -3, 3, 5 })
         {

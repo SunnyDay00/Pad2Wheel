@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const html = readFileSync(join(__dirname, '../../desktop-v1/Phone/index.html'), 'utf8');
 const source = html.match(/<script>([\s\S]+?)<\/script>/)[1];
-async function simulate(steering) {
+async function simulate(steering,dashboard=true) {
   const fields = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], {style:{},value:''}]));
   let sock, tick, n=0, hidden, disconnected=false, awake=false, requested=0;
   const events = {}, packets = [];
@@ -28,11 +28,19 @@ async function simulate(steering) {
   await fields.connect.onclick();
   sock.onopen();assert.equal(packets.shift(),'fixture');
   const message = m=>sock.onmessage({data:JSON.stringify(m)});
-  message({key:'fixture',steering});
+  message({key:'fixture',steering,dashboard});
   await new Promise(resolve=>setImmediate(resolve));
   const frame = {echo:700, angle:45, live:true, ready:true, fresh:true, stage:4, gas:255, brake:0, hz:60, ping:14};
   message({...frame,live:false,ready:false,running:false,fresh:false});
   assert.match(fields.msg.textContent,/启动/);assert.equal(fields.center.disabled,true);
+  if(!dashboard){
+    message({echo:701,running:true});
+    assert.equal(fields.angle.hidden,true);assert.equal(fields.center.hidden,true);
+    assert.equal(fields.stats.hidden,true);assert.match(fields.msg.textContent,/回中/);
+    n=500;events.devicemotion({timeStamp:200,rotationRate:{alpha:-90,beta:4,gamma:5},accelerationIncludingGravity:{x:1,y:9.7,z:0}});
+    assert.equal(disconnected,true);assert.match(fields.guide.textContent,/积压/);
+    return;
+  }
   message(frame);
   assert.equal(fields.angle.textContent,'45.0°'); assert.match(fields.stats.textContent,/14 ms/);
   assert.equal(awake,true); assert.equal(fields.center.disabled,false);
@@ -44,7 +52,7 @@ async function simulate(steering) {
       n=t;events.devicemotion({timeStamp:t,rotationRate:{alpha:-90,beta:4,gamma:5},accelerationIncludingGravity:{x:1,y:9.7,z:0}})
     }
     move(100);sock.bufferedAmount=4096;move(150);move(200);sock.bufferedAmount=0;move(250);
-    assert.deepEqual(JSON.parse(packets.at(-1)),[700,4,250,13.5,4,5,-90,1,9.7,0]);
+    assert.deepEqual(JSON.parse(packets.at(-1)),[700,4,250,13.5,4,5,-90,1,9.7,0,0]);
     move(500); assert.equal(disconnected,true);assert.equal(events.devicemotion,undefined);
   } else {
     assert.equal(requested,0);assert.equal(events.devicemotion,undefined);assert.equal(fields.dial.style.transform,'');
@@ -53,4 +61,4 @@ async function simulate(steering) {
   }
   assert.equal(awake,false);assert.equal(fields.dial.hidden,true);
 }
-(async()=>{await simulate(true);await simulate(false);console.log('PASS: shipped HTML / sensor integration across dropped sends / dashboard / recenter / wake lock / disconnect')})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{await simulate(true);await simulate(false);await simulate(true,false);console.log('PASS: shipped HTML / sensor integration across dropped sends / dashboard / recenter / wake lock / disconnect')})().catch(e=>{console.error(e);process.exitCode=1});

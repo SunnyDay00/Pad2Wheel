@@ -56,6 +56,14 @@ internal static partial class Verification
             Render((FrameworkElement)window.Content, folder, "Stage1-设备与通道-G7.png");
             window.VerifyPage("devices-phone", health);
             Render((FrameworkElement)window.Content, folder, "Stage1-设备与通道-手机.png");
+            var preview = health with { Stage = 3, Angle = 0, Live = false, Preview = -18.5, Recenter = true, Game = "" };
+            var homePhone = (Canvas)window.VerifyPage("home-phone", preview);
+            var model = homePhone.Children.OfType<CutPanel>().SelectMany(p => ((Canvas)p.Child).Children.OfType<Gauge>()).Single();
+            Require(model.Angle == -18.5 && window.VerifyShell.OutputState.Text.Contains("等待手动回中"),
+                "首页预览角和待回中状态同时可见");
+            Render((FrameworkElement)window.Content, folder, "Stage1-首页-未回中预览.png");
+            window.VerifyPage("pairing", preview);
+            Render((FrameworkElement)window.Content, folder, "Stage1-首页-连接.png");
             TestDpi(window, health, folder, checks);
             demo.Save(demo.Settings with { Light = true });
             window.VerifyPage("settings", health);

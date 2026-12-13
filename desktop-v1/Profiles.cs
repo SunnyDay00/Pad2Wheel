@@ -34,6 +34,15 @@ internal sealed class Profiles
     internal string Root => root;
     internal IReadOnlyList<GameProfile> Games => games;
     internal Preferences Settings { get; private set; }
+    internal DeviceMap Devices { get; private set; } = DeviceMap.Default;
+    internal bool InvalidDevices { get; private set; }
+    internal void SaveDevices(DeviceMap value)
+    {
+        if (value is not { Valid: true }) throw new InvalidOperationException("设备或通道分配无效。");
+        Write(Path.Combine(root, "devices.json"), JsonSerializer.Serialize(value, Format));
+        Devices = value;
+        InvalidDevices = false;
+    }
     internal int Skipped { get; private set; }
 
     private sealed record StoredProfile(int Schema, GameProfile Profile);
@@ -60,6 +69,20 @@ internal sealed class Profiles
                 }
                 catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { Skipped++; }
             }
+        }
+        try
+        {
+            string file = Path.Combine(root, "devices.json");
+            var devices = JsonSerializer.Deserialize<DeviceMap>(Read(file));
+            if (devices is not { Valid: true }) throw new JsonException();
+            Devices = devices;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { /* legacy */ }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            InvalidDevices = true;
+            Devices = DeviceMap.Empty;
+            Skipped++;
         }
         Settings = new Preferences();
         try

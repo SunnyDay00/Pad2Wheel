@@ -16,7 +16,7 @@ section{max-width:92vw}#join{padding:12px 0}h1{letter-spacing:.08em;font-size:24
 const $=id=>document.getElementById(id);
 const needsMotion=true;
 if(!needsMotion)$('guide').textContent='独立仪表盘 · 手柄负责转向，无需开启运动权限。';
-let token=location.hash.slice(1), ws=null, active=false, steering=false, echo=0, last=0, seq=0, angle=0, rate=0, wake=null, timer=0, lastMotion=0, lastStatus=0;
+let token=location.hash.slice(1), ws=null, active=false, steering=false, dashboard=true, echo=0, last=0, seq=0, angle=0, rate=0, wake=null, timer=0, lastMotion=0, lastStatus=0;
 if(token){history.replaceState(null,'',location.pathname);$('pin').hidden=true}
 function reset(reason){
   active=false; echo=0; last=0; seq=0; angle=0; lastMotion=0; clearInterval(timer);
@@ -32,7 +32,7 @@ async function keepAwake(){
   }catch{$('power').textContent='请手动保持亮屏'}
 }
 function send(a){
-  if(!active || !echo || !ws || ws.readyState!==1 || ws.bufferedAmount>2048)return;
+  if(!active || !echo || !ws || ws.readyState!==1 || ws.bufferedAmount>256)return;
   ws.send(JSON.stringify(a))
 }
 function measure(e){
@@ -43,7 +43,10 @@ function measure(e){
   if(last && t-last>=250){reset('传感器中断。请摆正方向盘，重新连接并回中。');return}
   if(last)angle-=(rate+r.alpha)*.0005*(t-last);
   last=t;rate=r.alpha;lastMotion=performance.now();
-  send([echo,++seq,t,angle,r.beta,r.gamma,r.alpha,g.x,g.y,g.z])
+  // Browser dispatch age only, never mix the handset and PC clocks.
+  const age=lastMotion-t;
+  if(age>=250){reset('运动事件积压，请保持网页在前台并重新连接。');return}
+  send([echo,++seq,t,angle,r.beta,r.gamma,r.alpha,g.x,g.y,g.z,age<0?-1:age])
 }
 $('center').onclick=()=>send([echo,1]);
 $('connect').onclick=async()=>{
@@ -63,7 +66,8 @@ $('connect').onclick=async()=>{
     if(ws!==sock)return;
     const m=JSON.parse(e.data);
     if(m.key){
-      clearTimeout(limit);token=m.key;steering=m.steering;
+      clearTimeout(limit);token=m.key;steering=m.steering;dashboard=m.dashboard;
+      $('center').disabled=true;for(const id of ['angle','pedals','stats','center'])$(id).hidden=!dashboard;
       if(steering && (!permitted || !needsMotion)){reset('请允许浏览器访问运动传感器后再试。');return}
       active=true;$('join').hidden=true;$('dial').hidden=false;
       $('dial').style.transform='';$('angle').textContent='—';$('msg').textContent='正在同步';$('pin').value='';
@@ -76,6 +80,7 @@ $('connect').onclick=async()=>{
       },100);return
     }
     lastStatus=performance.now();echo=m.echo;send([echo,0]);
+    if(!dashboard){$('msg').textContent=m.running?'手机转向已连接 · 请在电脑首页回中':'已连接 · 请在电脑首页启动';return}
     $('angle').textContent=m.ready?m.angle.toFixed(1)+'°':'—';
     $('msg').textContent=m.live?'输出中':m.ready?'已就绪 · 等待游戏或松开扳机':m.running===false?'请点电脑左下角「启动」':!m.fresh?'等待转向及手柄':m.stage===3?'摆正停稳 · 松开扳机再回中':'请在电脑上完成校准';
     $('pedals').textContent='油门 '+Math.round(100*m.gas/255)+'%　刹车 '+Math.round(100*m.brake/255)+'%';

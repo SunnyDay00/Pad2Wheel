@@ -10,7 +10,11 @@ internal sealed record Telemetry(string Message, int Stage = 0, bool Running = f
     bool Fresh = false, double Angle = 0, byte Throttle = 0, byte Brake = 0, double InputRate = 0,
     double OutputRate = 0, string Game = "", string Foreground = "", long FrameAt = 0,
     bool Recenter = false, bool ResumePending = false, uint Buttons = 0,
-    bool MotionReady = false, bool PadReady = false, bool Ambiguous = false);
+    bool MotionReady = false, bool PadReady = false, bool Ambiguous = false,
+    double? Preview = null, double OutputMs = -1)
+{
+    internal double DisplayAngle => Preview ?? Angle;
+}
 
 internal sealed record StopReport(bool Neutral, bool Service, bool Released, string Detail)
 {
@@ -103,7 +107,7 @@ internal sealed class Engine
             long lastControlTick = 0;
             bool wasFresh = false;
             Pad previousPad = default;
-            double previousTurn = 0;
+            double previousTurn = 0, outputMs = -1;
             while (!token.IsCancellationRequested)
             {
                 long now = Stopwatch.GetTimestamp();
@@ -173,6 +177,7 @@ internal sealed class Engine
                         Diagnostics.Write("vJoy device released");
                     }
                     previouslySent = false;
+                    outputMs = -1;
                 }
                 else
                 {
@@ -187,6 +192,7 @@ internal sealed class Engine
                         pad.Brake != previousPad.Brake || pad.Throttle != previousPad.Throttle || pad.Buttons != previousPad.Buttons)
                     {
                         output.Send(turn, pad);
+                        if (newSample) outputMs = Frame.Seconds(Stopwatch.GetTimestamp(), session.Latest.At) * 1000;
                         outputRate.Add();
                         previousPad = pad;
                         previousTurn = turn;
@@ -197,8 +203,10 @@ internal sealed class Engine
                 double outputHz = outputRate.Measure(now);
                 Publish(new Telemetry(session.Message, session.Stage, true, live, fresh, session.Angle,
                     pad.Throttle, pad.Brake, session.IsFresh(now) ? inputHz : 0, live ? outputHz : 0, nextId, name, session.Latest.At,
-                    session.Recenter, session.ResumePending, pad.Buttons, session.IsFresh(now), connected && !ambiguous, ambiguous));
-                token.WaitHandle.WaitOne(2);
+                    session.Recenter, session.ResumePending, pad.Buttons, session.IsFresh(now), connected && !ambiguous, ambiguous,
+                    session.IsFresh(now) ? session.Preview : null, outputMs));
+                if (phone != null) phone.WaitForUpdate();
+                else token.WaitHandle.WaitOne(2);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -276,6 +284,8 @@ internal sealed class DriveSession
         Message = "等待手机。连接后请摆正停稳，松开扳机并回中。";
     }
     internal double Angle => phoneWheel?.Angle ?? (steering?.Centered == true ? steering.Angle : 0);
+    // Presentation-only: preview the phone while the output gate still requires manual center.
+    internal double? Preview => phoneWheel is { Centered: false } && Latest.At != 0 ? phoneWheel.Preview : null;
     internal bool AcceptPhone(PhoneSample sample)
     {
         if (phoneWheel == null || !sample.Valid || sample.At <= Latest.At) return false;

@@ -1,238 +1,200 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using QRCoder;
 
 namespace G7Pro;
 
 internal sealed partial class MainWindow
 {
-    private bool phoneSteering, changingHost;
-    private PhoneHost phoneHost;
-    private LanAdapter selectedLan;
-    private TextBlock rawValues, deviceState, phoneStatus, steeringValue, pedalValue, buttonValue, dashValue;
-    private Button phoneMode, padMode, phoneOpen, phoneClose, refreshLan, centerPhone;
-    private ComboBox lanPicker;
-    private Gauge deviceGauge;
-    private TextBlock deviceOutput;
-    private Button details;
-    private bool expanded;
-    private Canvas pairingDetails, simpleGuide;
-    private Border qrArea;
-    private TextBlock qrPending;
-    private Image codeImage;
-    private TextBlock pairCode;
-    private string pairingError;
+    private DeviceMap sampleMap;
+    private DeviceMap Map => sampleMap ?? store.Devices;
+    private bool phoneSteering => Map.Steering == Source.Phone;
+    private bool Locked => engine.Busy || changingHost || clearing || phoneHost != null;
+    private readonly Dictionary<Source, TextBlock> deviceStates = [];
+    private readonly List<Button> editControls = [];
 
-    internal static BitmapImage MakeCode(string url)
+    private static string DeviceName(Source source) => source switch
     {
-        using var generator = new QRCodeGenerator();
-        using var matrix = generator.CreateQrCode(url, QRCodeGenerator.ECCLevel.Q);
-        using var qr = new PngByteQRCode(matrix);
-        using var stream = new MemoryStream(qr.GetGraphic(8));
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.StreamSource = stream;
-        image.EndInit();
-        image.Freeze();
-        return image;
+        Source.G7 => "G7 Pro · 体感",
+        Source.Pad => "XInput 手柄",
+        Source.Phone => "手机",
+        _ => "未分配"
+    };
+    private static string RoleName(Role role) => role switch
+    {
+        Role.Steering => "转向", Role.Pedals => "油门 / 刹车", Role.Buttons => "按键", _ => "仪表盘"
+    };
+    private static string Capabilities(Source source) => string.Join("  ·  ",
+        DeviceMap.Roles.Where(r => DeviceMap.Can(source, r)).Select(RoleName));
+
+    private void SaveMap(DeviceMap next)
+    {
+        if (Locked) throw new InvalidOperationException("请先在通用体感底座安全停止并关闭配对。");
+        store.SaveDevices(next);
+        pairingOpen = false;
+        Rebuild();
     }
 
     private void Devices()
     {
-        TitleAt("设备与通道", "转向与仪表分开选择  /  油门、刹车和按键仍由同一只 XInput 手柄提供");
-        var preset = Panel(canvas, 25, 102, 1335, 106, true);
-        padMode = Action("G7 Pro 全套", () => SwitchSource(false), !phoneSteering);
-        phoneMode = Action("手机转向 + 手柄", () => SwitchSource(true), phoneSteering);
-        Add(preset, padMode, 24, 27, 192, 50);
-        Add(preset, phoneMode, 228, 27, 214, 50);
-        deviceState = Text("", 16, colors.Muted);
-        Add(preset, deviceState, 473, 20, 815, 72);
-
-        // Three physical inputs converge into one wheel; the phone display is not a fourth input.
-        var flow = Panel(canvas, 25, 226, 1335, 290);
-        TextBlock Row(int y, string label, string source)
+        TitleAt("设备与通道", "添加可用设备，为每个通道单独指定来源。连接、校准和回中都在通用体感底座。");
+        editControls.Clear();
+        deviceStates.Clear();
+        Add(canvas, Action("返回通用体感底座  ›", () => Navigate("home")), 1124, 27, 235, 50);
+        var rack = Panel(canvas, 25, 101, 1335, 261, true);
+        Add(rack, Text("我的设备", 21, strong:true), 24, 20, 295);
+        Add(rack, Text("同一只 G7 的体感与 XInput 接口分开定义。XInput 只支持一只手柄，无法按型号识别。",15,colors.Muted), 190, 27, 900);
+        Button Edit(string label, Action handler, bool primary = false)
         {
-            var strip = Panel(flow, 23, y, 695, 72, darkInset: true);
-            Add(strip, Text(label, 16, colors.Muted), 18, 23, 129);
-            Add(strip, Text(source, 18, strong: true), 153, 21, 226);
-            var preview = Text("", 16, colors.Ready, align: TextAlignment.Right);
-            Add(strip, preview, 372, 22, 300, 40);
-            return preview;
+            var b = Action(label, handler, primary);
+            editControls.Add(b);
+            return b;
         }
-        steeringValue = Row(22, "转向", phoneSteering ? "手机陀螺仪" : "G7 Pro · 2.4G");
-        pedalValue = Row(108, "油门 / 刹车", "手柄扳机  RT / LT");
-        buttonValue = Row(194, "按键", "手柄按键");
-        Add(flow, new Border { Background = colors.Edge }, 757, 58, 2, 173);
-        foreach (int y in new[] {58, 144, 230})
-            Add(flow, new Border { Background = colors.Edge }, 718, y, 40, 2);
-        Add(flow, new Border { Background = colors.Accent }, 758, 144, 46, 2);
-        Add(flow, Text("›", 37, colors.Accent), 796, 113, 32, 56);
-        deviceGauge = new Gauge(colors) { Range = Current.Range };
-        Add(flow, deviceGauge, 823, 24, 232, 232);
-        Add(flow, Text("虚拟方向盘", 24, strong: true), 1064, 61, 240);
-        Add(flow, Text("vJoy  /  设备 1", 15, colors.Muted), 1065, 105, 240);
-        deviceOutput = Text("", 16, colors.Good);
-        Add(flow, deviceOutput, 1065, 142, 255, 50);
-        centerPhone = Action("一键回中", () => engine.Request("center"), true);
-        Add(flow, centerPhone, 1065, 207, 181, 42);
-
-        var pairing = Panel(canvas, 25, 535, 1335, 382, true);
-        Add(pairing, Text(phoneSteering ? "手机转向与仪表" : "手机仪表盘  /  可选", 23, strong:true), 24, 20, 337);
-        dashValue = Text("", 17, colors.Ready, strong: true);
-        Add(pairing, dashValue, 374, 24, 500, 36);
-        phoneStatus = Text("", 16, colors.Muted);
-        Add(pairing, phoneStatus, 25, 75, 705, 58);
-        phoneOpen = Action(phoneSteering ? "扫码连接手机" : "扫码开启仪表盘", async () => await StartPhone(), true);
-        Add(pairing, phoneOpen, 24, 137, 215, 50);
-        var copy = Action("复制配对链接", () => { if (phoneHost != null) Clipboard.SetText(phoneHost.Link); });
-        copy.IsEnabled = phoneHost != null;
-        Add(pairing, copy, 252, 137, 181, 50);
-        phoneClose = Action("关闭配对", async () => await StopPhoneAndRefresh());
-        Add(pairing, phoneClose, 446, 137, 150, 50);
-        details = Action(expanded ? "收起网络设置" : "网络与证书", () =>
+        if (DeviceMap.Supported.Any(s => !Map.Has(s)))
+            Add(rack, Edit("＋ 添加设备", AddDevice, true), 1112, 13, 195, 43);
+        else Add(rack, Text("已添加所有可用类型", 15, colors.Good), 1112, 26, 210);
+        int i = 0;
+        foreach (var device in DeviceMap.Supported.Where(Map.Has))
         {
-            expanded = !expanded;
-            pairingDetails.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-            simpleGuide.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
-            details.Content = expanded ? "收起网络设置" : "网络与证书";
-        });
-        Add(pairing, details, 610, 137, 191, 50);
-        simpleGuide = new Canvas { Visibility = expanded ? Visibility.Collapsed : Visibility.Visible };
-        Add(pairing, simpleGuide, 24, 207, 800, 156);
-        Add(simpleGuide, Text(phoneSteering ? "手机固定在转盘上，屏幕朝自己，关闭自动旋转。" : "不使用手机？保留 G7 Pro 全套，照常启动和校准。", 17, strong:true), 0, 3, 806, 36);
-        Add(simpleGuide, Text(phoneSteering ? "电脑可以插网线。手机连同一路由器的 Wi-Fi，扫码后允许运动权限，再点左下「启动」。摆正静止半秒，松开扳机和按键，点「回中」。" : "需要仪表盘时，先启动 G7 Pro，再回来扫码。手机只显示状态并支持回中，不替代手柄转向。", 16, colors.Muted), 0, 45, 803, 63);
-        Add(simpleGuide, Text("证书告警请先核对指纹。防火墙仅允许专用网络。连接失败请查看「网络与证书」。", 14, colors.Warm), 0, 115, 806, 40);
-        pairingDetails = new Canvas { Visibility = expanded ? Visibility.Visible : Visibility.Collapsed };
-        Add(pairing, pairingDetails, 24, 204, 828, 166);
-        LanAdapter[] choices = [];
-        try { if (!verifying) choices = LanAdapter.Discover(); }
-        catch (Exception error) { pairingError = Engine.Friendly(error); }
-        selectedLan = phoneHost?.Adapter ?? choices.FirstOrDefault(n => n == selectedLan) ?? choices.FirstOrDefault();
-        if (phoneHost != null && !choices.Contains(selectedLan)) choices = [selectedLan, ..choices];
-        lanPicker = new ComboBox { ItemsSource = choices, SelectedItem = selectedLan, FontSize = 16,
-            VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(9, 0, 0, 0) };
-        System.Windows.Automation.AutomationProperties.SetName(lanPicker, "局域网地址");
-        lanPicker.SelectionChanged += (_, _) => { if (phoneHost == null) selectedLan = lanPicker.SelectedItem as LanAdapter; };
-        Add(pairingDetails, lanPicker, 0, 0, 620, 40);
-        refreshLan = Action("刷新网卡", () => { pairingError = null; Rebuild(); });
-        Add(pairingDetails, refreshLan, 632, 0, 145, 40);
-        Add(pairingDetails, Text(phoneHost == null ? "选择真实 Wi-Fi 或有线网卡，再扫码。切换前请安全停止并关闭配对。" :
-            "证书 SHA-256   " + phoneHost.Fingerprint[..32] + "   " + phoneHost.Fingerprint[32..], 15, colors.Muted), 0, 49, 817, 50);
-        Add(pairingDetails, Text("首次连接可能显示自签告警，请核对地址与指纹再继续，无需安装根证书。只允许专用网络防火墙；连不上请检查路由器客户端隔离、网卡与端口 38671。", 14, colors.Warm), 0, 103, 815, 59);
-        rawValues = Text("", 13, colors.Ready, digits: true);
-        Add(pairingDetails, rawValues, 0, 79, 807, 24);
-        codeImage = new Image { Stretch = Stretch.Uniform };
-        RenderOptions.SetBitmapScalingMode(codeImage, BitmapScalingMode.NearestNeighbor);
-        if (phoneHost != null) codeImage.Source = MakeCode(phoneHost.Link);
-        qrPending = Text("开启配对后\n在这里扫码", 19, colors.Muted, align: TextAlignment.Center);
-        qrPending.VerticalAlignment = VerticalAlignment.Center;
-        qrArea = new Border { Background = colors.Recess, Child = phoneHost == null ? qrPending : codeImage };
-        Add(pairing, qrArea, 955, 21, 250, 250);
-        Add(pairing, Text(phoneHost?.Origin ?? "仅限同一局域网", 16, colors.Muted, align: TextAlignment.Center), 867, 281, 426, 33);
-        pairCode = Text("", 17, colors.Accent, strong: true, align: TextAlignment.Center);
-        Add(pairing, pairCode, 864, 320, 430, 47);
-    }
-
-    private static string ButtonNames(uint flags)
-    {
-        string[] names = ["A", "B", "X", "Y", "LB", "RB", "菜单", "视图", "LS", "RS", "↑", "↓", "←", "→"];
-        return string.Join(" · ", names.Where((_, i) => (flags & (1u << i)) != 0));
-    }
-
-    private void SwitchSource(bool usePhone)
-    {
-        if (engine.Busy || changingHost || phoneHost != null) return;
-        phoneSteering = usePhone;
-        pairingError = null;
-        Rebuild();
-    }
-
-    private async Task StartPhone()
-    {
-        if (selectedLan == null || phoneHost != null || changingHost || clearing) return;
-        if (!phoneSteering && !engine.Busy) { Banner("请先启动 G7 Pro 体感，再来开启独立仪表盘。"); return; }
-        changingHost = true;
-        pairingError = null;
-        var next = new PhoneHost(selectedLan, phoneSteering, () => engine.State, () => engine.Request("center"));
-        try
-        {
-            if (!LanAdapter.Discover().Contains(selectedLan)) throw new InvalidOperationException("网卡已变化，请刷新后重新选择。");
-            await Task.Run(next.StartAsync);
-            phoneHost = next;
+            var card = Panel(rack, 23 + i++ * 435, 73, 418, 164, darkInset:true);
+            Add(card, Text(DeviceName(device), 21, strong:true), 19, 17, 275);
+            Add(card, Edit("移除", () => RemoveDevice(device)), 312, 13, 85, 36);
+            Add(card, Text("支持  /  " + Capabilities(device), 15, colors.Muted), 19, 62, 380);
+            var state = deviceStates[device] = Text("", 17, colors.Ready);
+            Add(card, state, 19, 101, 380, 48);
         }
-        catch (Exception e)
+        if (i < 3)
+            Add(rack, Edit("＋  添加设备", AddDevice), 23 + i * 435, 73, 418, 164);
+        var routes = Panel(canvas, 25, 381, 1335, 538);
+        Add(routes, Text("通道分配", 21, strong:true), 24, 21, 300);
+        Add(routes, Text("来源", 15, colors.Muted), 220, 28, 300);
+        Add(routes, Text("用途", 15, colors.Muted), 553, 28, 246);
+        foreach (var role in DeviceMap.Roles)
         {
-            try { await next.StopAsync(); } catch { }
-            pairingError = "启动失败，请检查地址和端口 " + PhoneHost.Port + "。 " + Engine.Friendly(e);
+            int y = 65 + (int)role * 96;
+            Source current = Map[role];
+            bool required = role == Role.Steering;
+            bool aux = role == Role.Dashboard;
+            var row = Panel(routes, 22, y, 808, 81, darkInset:true);
+            Add(row, Text(RoleName(role), 18, strong:true), 18, 25, 160);
+            var choose = Edit((current != Source.None ? DeviceName(current) : required ? "请选择转向来源" : "未启用") + "     ▾",
+                () => SelectSource(role), required && current == Source.None);
+            System.Windows.Automation.AutomationProperties.SetName(choose, RoleName(role) + "来源：" + choose.Content);
+            Add(row, choose, 190, 16, 295, 48);
+            string summary = current == Source.None ? required ? "必选 · 当前不能启动" : aux ? "不发送仪表数据" : "保持中性，不读取" :
+                role switch { Role.Steering => phoneSteering ? "手机陀螺仪" : "2.4G 体感", Role.Pedals => "RT 油门  /  LT 刹车",
+                    Role.Buttons => "手柄按键", _ => "状态显示与回中" };
+            Add(row, Text(summary, 16, current == Source.None ? required ? colors.Warm : colors.Muted : colors.Ready), 530, 27, 264);
+            if (!aux) Add(routes, new Border { Background = colors.Edge }, 830, y + 40, 49, 2);
         }
-        finally { changingHost = false; Rebuild(); }
+        Add(routes, new Border { Background = colors.Edge }, 878, 105, 2, 194);
+        Add(routes, new Border { Background = colors.Accent }, 879, 201, 52, 2);
+        Add(routes, Text("›", 36, colors.Accent), 926, 170, 35, 59);
+        var output = Panel(routes, 962, 89, 344, 225, true);
+        Add(output, new WheelIcon(colors.Accent) { Width=55, Height=55 }, 144, 22, 55, 55);
+        Add(output, Text("虚拟方向盘", 22, strong:true, align:TextAlignment.Center), 0, 95, 344);
+        Add(output, Text(Map.CanStart ? "vJoy  /  设备 1" : "缺少转向来源", 17, Map.CanStart ? colors.Ready : colors.Warm,
+            align:TextAlignment.Center), 0, 145, 344);
+        Add(routes, Text("仪表为辅助通道，不参与方向盘合成。", 16, colors.Muted), 961, 379, 352, 58);
+        Add(routes, Text(Locked ? "连接中不能改动来源。请先在首页安全停止并关闭配对。" :
+            store.InvalidDevices ? "原设备配置无效，已暂停启动。请重新添加设备并分配来源。" :
+            "选中单个通道即可更换来源。分配会自动保存，移除来源不会自动改用别的设备。", 16,
+            Locked || store.InvalidDevices ? colors.Warm : colors.Muted), 25, 471, 1250, 56);
     }
 
-    private async Task StopPhoneAndRefresh()
+    private void AddDevice()
     {
-        if (changingHost || phoneHost == null || (phoneSteering && engine.Busy)) return;
-        try { await StopPhone(); }
-        catch (Exception error) { pairingError = "关闭失败：" + Engine.Friendly(error); }
-        Rebuild();
+        var dialog = Dialog("添加设备", 530, 344);
+        var body = (Canvas)dialog.Content;
+        int y = 65;
+        foreach (var device in DeviceMap.Supported.Where(d => !Map.Has(d)))
+        {
+            Add(body, Action("＋ " + DeviceName(device) + "    /    " + Capabilities(device), () =>
+            {
+                dialog.Close();
+                EditDevice(device);
+            }), 22, y, 485, 57);
+            y += 68;
+        }
+        Add(body, Text("先添加来源，再选它负责的通道。这里不连接硬件。", 15, colors.Muted), 25, 284, 485, 47);
+        dialog.ShowDialog();
     }
 
-    private async Task StopPhone()
+    private void EditDevice(Source device)
     {
-        if (phoneHost == null) return;
-        changingHost = true;
-        var old = phoneHost;
-        phoneHost = null;
-        try { await old.StopAsync(); }
-        finally { changingHost = false; }
+        var dialog = Dialog("添加 " + DeviceName(device), 530, 326);
+        var body = (Canvas)dialog.Content;
+        Add(body, Text("选择用途，可多选或暂不分配。勾选将替换原来源。", 15), 23, 75, 481, 44);
+        Dictionary<Role, CheckBox> choices = [];
+        foreach (var role in DeviceMap.Roles.Where(r => DeviceMap.Can(device, r)))
+        {
+            var box = new CheckBox { Content = RoleName(role) + "     当前：" + DeviceName(Map[role]),
+                Foreground = colors.Ink, FontSize = 16, VerticalContentAlignment = VerticalAlignment.Center };
+            Add(body, box, 27, 127 + choices.Count * 49, 470, 40);
+            choices.Add(role, box);
+        }
+        Add(body, Action("取消", dialog.Close), 243, 257, 105, 43);
+        Add(body, Action("添加并保存", () =>
+        {
+            var next = Map.Add(device);
+            foreach (var (role, box) in choices)
+                if (box.IsChecked == true) next = next.Assign(role, device);
+            SaveMap(next);
+            dialog.Close();
+        }, true), 361, 257, 142, 43);
+        dialog.ShowDialog();
+    }
+
+    private void RemoveDevice(Source device)
+    {
+        var dialog = Dialog("移除 " + DeviceName(device), 500, 236);
+        var body = (Canvas)dialog.Content;
+        string uses = string.Join("、", DeviceMap.Roles.Where(r => Map[r] == device).Select(RoleName));
+        Add(body, Text(uses.Length == 0 ? "这只设备未分配用途。确认移除？" : "以下通道会取消分配：" + uses + "。不会替换为其他设备。",16), 24, 75, 450, 70);
+        Add(body, Action("取消", dialog.Close), 239, 163, 103, 43);
+        Add(body, Action("确认移除", () => { SaveMap(Map.Remove(device)); dialog.Close(); }, true), 354, 163, 122, 43);
+        dialog.ShowDialog();
+    }
+
+    private void SelectSource(Role role)
+    {
+        var dialog = Dialog("分配来源  /  " + RoleName(role), 502, 361);
+        var body = (Canvas)dialog.Content;
+        int y = 69;
+        foreach (var source in DeviceMap.Supported.Where(d => DeviceMap.Can(d, role)))
+        {
+            var device = source;
+            var button = Action((Map.Has(device) ? "" : "＋ 添加并分配     ") + DeviceName(device), () =>
+            {
+                var next = Map.Has(device) ? Map : Map.Add(device);
+                SaveMap(next.Assign(role, device));
+                dialog.Close();
+            }, Map[role] == device);
+            Add(body, button, 23, y, 455, 53);
+            y += 63;
+        }
+        Add(body, Action(role == Role.Steering ? "取消分配（将无法启动）" : "不启用此通道",
+            () => { SaveMap(Map.Assign(role, Source.None)); dialog.Close(); }, Map[role] == Source.None), 23, y, 455, 53);
+        Add(body, Text("只有此通道会变动，其他分配不受影响。", 15, colors.Muted), 24, 293, 465, 44);
+        dialog.ShowDialog();
     }
 
     private void RefreshDevices(Telemetry view)
     {
-        if (page != "devices" || phoneOpen == null) return;
-        bool paired = phoneHost?.Connected == true;
-        bool active = phoneHost != null;
-        bool ready = !changingHost && !clearing;
-        padMode.IsEnabled = phoneMode.IsEnabled = ready && !engine.Busy && !active;
-        lanPicker.IsEnabled = refreshLan.IsEnabled = ready && !active;
-        phoneOpen.IsEnabled = ready && !active && selectedLan != null;
-        phoneClose.IsEnabled = ready && active && !(phoneSteering && engine.Busy);
-        centerPhone.IsEnabled = view.Fresh && view.Stage >= 3;
-        Set(deviceState, view.Running ? view.Live ? "正在输出  /  切换来源前请先安全停止。" : view.Message : view.Message != "体感服务未启动。" && view.Message != "体感服务已停止。" ?
-            view.Message : phoneSteering ? "开启转向配对 → 手机扫码 → 左下启动 → 回中" : "默认手柄模式，无需联网。启动后可选手机作为独立仪表盘。");
-        var game = store.Games.FirstOrDefault(g => g.Id == view.Game) ?? Current;
-        if (deviceGauge.Angle != view.Angle || deviceGauge.Range != game.Range)
+        if (page != "devices") return;
+        foreach (var b in editControls) b.IsEnabled = !Locked;
+        foreach (var (source, label) in deviceStates)
         {
-            deviceGauge.Angle = view.Angle;
-            deviceGauge.Range = game.Range;
-            deviceGauge.InvalidateVisual();
+            var roles = DeviceMap.Roles.Where(r => Map[r] == source).Select(RoleName).ToArray();
+            bool active = source switch
+            {
+                Source.Phone => phoneHost?.Connected == true,
+                Source.Pad => view.PadReady && !view.Ambiguous,
+                _ => view.MotionReady || view.Fresh
+            };
+            string state = source == Source.Pad && view.Ambiguous ? "多个手柄 · 已暂停" : active ? "已连接" : "未连接";
+            Set(label, roles.Length == 0 ? "尚未分配用途" : state + "  ·  " + string.Join("、", roles),
+                roles.Length == 0 ? colors.Muted : active ? colors.Good : colors.Ready);
         }
-        var (state, color) = WheelStatus(view);
-        Set(deviceOutput, "● " + state, color);
-        bool hasPad = view.Fresh || view.PadReady;
-        bool hasMotion = view.Fresh || view.MotionReady;
-        string padStatus = view.Ambiguous ? "多个手柄  ·  已暂停" : view.Running ? "等待手柄" : "未启动";
-        Set(steeringValue, hasMotion ? view.Stage == 4 ? $"{view.Angle:+0.0;-0.0;0.0}°   ·   {view.InputRate:F0} Hz" :
-            $"已连接  ·  {view.InputRate:F0} Hz" : view.Running ? "等待转向数据" : "未启动");
-        Set(pedalValue, hasPad ? $"油门 {view.Throttle / 255.0:P0}   ·   刹车 {view.Brake / 255.0:P0}" : padStatus);
-        Set(buttonValue, hasPad ? view.Buttons == 0 ? "已连接  ·  未按下" : "按下  " + ButtonNames(view.Buttons) : padStatus);
-        if (expanded)
-        {
-            var data = phoneHost?.Input.Diagnostic;
-            Set(rawValues, data is { } f ? $"#{f.Sequence}   ω (°/s)  {f.Gyro.X:F1}  {f.Gyro.Y:F1}  {f.Gyro.Z:F1}    a (m/s²)  {f.Gravity.X:F1}  {f.Gravity.Y:F1}  {f.Gravity.Z:F1}" : "");
-        }
-        Set(dashValue, paired ? phoneHost.Ping < 0 ? "建立连接…" : $"已连接  ·  往返 {phoneHost.Ping} ms" : active ? "等待手机" : "未开启");
-        if (active && paired && qrArea.Child != qrPending)
-        {
-            qrPending.Text = "✓  已连接\n仪表数据同步中";
-            qrArea.Child = qrPending;
-        }
-        else if (active && !paired && qrArea.Child != codeImage) qrArea.Child = codeImage;
-        Set(phoneStatus, changingHost ? "正在切换连接…" : pairingError ?? (paired ? phoneSteering ? "已配对  /  断开后需重新回中" : "独立仪表盘已连接  /  手柄继续负责转向" :
-            active ? phoneHost.HasPaired ? "手机已断开，请重新扫码。" : "等待手机  /  扫码或在浏览器输入右侧地址和配对码" : selectedLan == null ? "未发现可用的局域网实体网卡，请连接 Wi-Fi 或网线后刷新。" : "未开启  /  无网络监听"));
-        Set(pairCode, !active || paired ? "" : phoneHost.PinAvailable ? $"手输配对码    {phoneHost.PairCode}" : "请使用二维码重新连接");
     }
 }

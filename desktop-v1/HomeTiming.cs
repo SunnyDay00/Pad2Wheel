@@ -1,0 +1,73 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace G7Pro;
+
+internal sealed partial class MainWindow
+{
+    private PresentationMeter meter = new();
+    private TextBlock renderStat, transportStat, outputStat, angleCaption, phoneSamples, phoneDelivery;
+    private Button homeStart, homeCenter;
+    private long lastStats;
+    private bool renderAttached;
+
+    private void SubscribeRendering(bool enable)
+    {
+        if (verifying || enable == renderAttached) return;
+        if (enable) CompositionTarget.Rendering += OnRendering;
+        else CompositionTarget.Rendering -= OnRendering;
+        renderAttached = enable;
+        meter = new();
+        lastStats = 0;
+    }
+
+    private bool Animate(Telemetry s) => gauge != null && IsVisible && WindowState != WindowState.Minimized &&
+        !pairingOpen && s.Running && !(store.Settings.Freeze && s.Live && !IsActive);
+
+    private void OnRendering(object sender, EventArgs args)
+    {
+        var s = Snapshot;
+        if (!Animate(s)) { SubscribeRendering(false); return; }
+        long now = Stopwatch.GetTimestamp();
+        if (!meter.Tick(now, ((RenderingEventArgs)args).RenderingTime.Ticks,
+                s.MotionReady || s.Fresh ? s.FrameAt : 0, Stopwatch.Frequency)) return;
+        DrawPose(s);
+    }
+
+    // Lightweight render path: no interpolation, no per-frame WPF chart or static dial rebuild.
+    private void DrawPose(Telemetry s)
+    {
+        bool preview = s.Preview.HasValue;
+        double degrees = s.DisplayAngle;
+        if (gauge.Angle != degrees) gauge.Angle = degrees;
+        Set(angleCaption, preview ? "预览 · 未回中，不输出" : "当前角度");
+        bool visible = preview || s.Stage == 4 && (s.Fresh || s.MotionReady);
+        Set(angle, visible ? degrees.ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture) + "°" : "—");
+    }
+
+    private static string Ms(double value) => value < 0 ? "—" : $"{value:F1} ms";
+    private void Timing(Telemetry view)
+    {
+        long now = Stopwatch.GetTimestamp();
+        if (now - lastStats < Stopwatch.Frequency / 5 && !verifying) return;
+        lastStats = now;
+        Set(renderStat, meter.Fps > 0 ? $"首页 {meter.Fps:F0} 帧/秒   ·   收到→绘制 {Ms(meter.ReceiveToFrameMs)}" : "首页帧率  —   ·   收到→绘制  —");
+        Set(outputStat, "收到→vJoy  " + (view.Live ? Ms(view.OutputMs) : "待机，不输出"));
+        Set(transportStat, Map.UsesPhone ? $"手机往返  {Ms(phoneHost?.Ping ?? -1)}" : "本地读取  ·  随新样本输出");
+        if (!phoneSteering) return;
+        var input = phoneHost?.Input;
+        var f = input?.Diagnostic;
+        if (f == null)
+        {
+            Set(phoneSamples, "等待手机运动数据");
+            Set(phoneDelivery, "收包间隔  —    ·    跳过样本  —");
+            return;
+        }
+        var timing = input.Intervals;
+        Set(phoneSamples, $"传感器间隔  {Ms(timing.Sensor)}    ·    网页事件等待  {Ms(f.Value.DispatchMs)}");
+        Set(phoneDelivery, $"收包间隔  {Ms(timing.Arrival)}    ·    跳过样本  {timing.Skipped}    ·    重复帧  {meter.Skipped}");
+    }
+}

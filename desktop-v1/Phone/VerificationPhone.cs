@@ -25,6 +25,7 @@ internal static partial class Verification
             !nic.LocalPeer(IPAddress.Loopback), "只接受同一局域网");
         proof.Add("网卡：实体候选、停用、虚拟/TUN、跨子网拒绝逻辑通过；Windows 实体标志需另行实测。");
 
+        TestDeviceMap(proof);
         var input = new PhoneInput();
         var setup = new ChannelSetup(ChannelSetup.PhoneMotion, Dashboard: true, Phone: input);
         var (source, mixer) = Channels.Create(setup, false);
@@ -40,6 +41,36 @@ internal static partial class Verification
         }
         Require(!drive.AcceptPhone(Sample(0, double.NaN)) && !drive.AcceptPhone(Sample(0) with { Gravity = default }),
             "拒绝无效六轴和角度");
+        var quick = new DriveSession(true);
+        quick.AcceptPhone(Sample(0, 137));
+        int k = 0;
+        foreach (double target in new double[] { 4, -4, 2, -2, 0, 0 })
+        {
+            quick.AcceptPhone(Sample(++k * 16, 137 + target));
+            Require(quick.Preview == target && quick.Angle == 0 && !quick.MaySend(true, default),
+                "快速换向预览不接通 vJoy");
+        }
+        quick.PhoneInterrupted();
+        Require(quick.Preview == null, "中断清除预览");
+        for (int ms = 112; ms <= 512; ms += 16) quick.AcceptPhone(Sample(ms, 0));
+        quick.Center(true, default);
+        Require(quick.MaySend(true, default) && quick.Preview == null, "已回中采用真实角度");
+        k = 0;
+        foreach (double target in new double[] { 4, -4, 2, -2, 0, 0 })
+        {
+            quick.AcceptPhone(Sample(512 + ++k * 16, target));
+            Require(Math.Abs(quick.Angle - target) < .001 && quick.Preview == null, "每帧响应小幅快转、反转与停止");
+        }
+        var meter = new PresentationMeter();
+        for (int frame = 0; frame <= 60; frame++)
+        {
+            long at = 6000 + frame * 100;
+            Require(meter.Tick(at, frame, at - 30, 6000) && !meter.Tick(at + 1, frame, at - 30, 6000), "帧时间戳去重");
+        }
+        Require(meter.Fps == 60 && meter.ReceiveToFrameMs == 5 && meter.Skipped == 0, "60 帧/秒与 5ms 软件呈现");
+        for (int frame = 1; frame <= 30; frame++) meter.Tick(12000 + frame * 200, 60 + frame, 11970, 6000);
+        Require(meter.Fps == 30 && meter.Skipped == 30, "重复渲染和样本率分开统计");
+        proof.Add("首页：换向、停止、未回中预览与输出隔离、帧去重、软件时延和重复帧计数通过。");
         drive.AcceptPhone(Sample(0));
         drive.Center(true, default);
         Require(!drive.MaySend(true, default), "未停稳不可接通");
@@ -67,15 +98,82 @@ internal static partial class Verification
         Require(drive.Angle == 0 && drive.MaySend(true, default), "新基准手动回中");
         drive.AcceptPhone(Sample(2350, 800));
         Require(!drive.MaySend(true, default) && drive.Recenter, "长间隔先恢复新帧仍须回中");
+        input.Offer(Sample(2360));
+        input.RequestCenter();
+        input.Open(CancellationToken.None);
+        Require(input.Drain(_ => throw new Exception()) && !input.TakeCenter() && input.Diagnostic == null,
+            "启动丢弃旧样本与回中请求，但不误报断线");
         input.Offer(Sample(2370));
         input.RequestCenter();
         input.Interrupt();
         Require(!input.Drain(_ => throw new Exception()) && !input.TakeCenter(), "断线清空积压帧及旧回中请求");
-        input.Offer(Sample(2400)); input.Offer(Sample(2410));
+        input.Offer(Sample(2400) with { Sequence = 1 });
+        input.Offer(Sample(2410) with { Sequence = 3 });
+        var timing = input.Intervals;
+        Require(timing.Skipped == 2 && timing.Sensor == 5 && Math.Abs(timing.Arrival - 10) < .01, "分别统计发送缺号和邮箱覆盖");
         int count = 0;
         Require(input.Drain(f => { Require(f.At == At(2410), "只消费新鲜帧"); count++; }) && count == 1, "最新值邮箱");
         drive.PhoneInterrupted();
         Require(!drive.IsFresh(At(2410)) && !drive.MaySend(true, default), "主动断开立即归中");
         proof.Add("手机：六轴检查、多圈、网络抖动、重力纠偏、手动回中、扳机门槛、断线停发与恢复保护通过。");
+    }
+
+    private static void TestDeviceMap(List<string> proof)
+    {
+        var folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "pad2wheel-map-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new Profiles(folder);
+            Require(store.Devices == DeviceMap.Default && store.Devices.Bind(null) == ChannelSetup.Default, "旧版自动迁移");
+            var phone = new PhoneInput();
+            var map = store.Devices.Add(Source.Phone).Assign(Role.Steering, Source.Phone);
+            store.SaveDevices(map);
+            Require(new Profiles(folder).Devices == map && map.Dashboard == Source.None, "加手机、只替换转向、持久化");
+            var dashboard = map.Assign(Role.Dashboard, Source.Phone).Assign(Role.Steering, Source.G7);
+            Require(dashboard.Bind(null).Dashboard && dashboard.Bind(null).Steering == ChannelSetup.G7ProMotion, "独立仪表盘");
+            foreach (bool pedals in new[] { false, true })
+            foreach (bool buttons in new[] { false, true })
+            {
+                bool online = true;
+                var fake = new XInputPad(() => { }, (out Pad pad, out bool multiple) =>
+                {
+                    pad = new Pad { Brake = 18, Throttle = 91, Buttons = 5 };
+                    multiple = false;
+                    return online;
+                });
+                var custom = map.Assign(Role.Pedals, pedals ? Source.Pad : Source.None)
+                    .Assign(Role.Buttons, buttons ? Source.Pad : Source.None);
+                store.SaveDevices(custom);
+                var saved = new Profiles(folder);
+                var (motion, mixer) = Channels.Create(saved.Devices.Bind(phone), true, fake);
+                mixer.Pedals.Open();
+                mixer.Buttons.Open();
+                Require(ReferenceEquals(motion, phone) && mixer.Read(1, out var values, out _) &&
+                    values.Brake == (pedals ? 18 : 0) && values.Throttle == (pedals ? 91 : 0) &&
+                    values.Buttons == (buttons ? 5u : 0u) && fake.Reads == (pedals || buttons ? 1 : 0),
+                    "扳机按键独立启用，禁用时不读设备");
+                online = false;
+                Require(mixer.Read(2, out var neutral, out _) == (!pedals && !buttons) && neutral.Brake == 0 &&
+                    neutral.Throttle == 0 && neutral.Buttons == 0, "关闭通道不同于设备离线");
+            }
+            var removed = map.Remove(Source.Phone);
+            Require(!removed.CanStart && !removed.UsesPhone && removed.Pedals == Source.Pad, "移除仅清除相关绑定");
+            static bool Refuses(Action invalid)
+            {
+                try { invalid(); return false; } catch (InvalidOperationException) { return true; }
+            }
+            Require(Refuses(() => map.Bind(null)) && Refuses(() => removed.Bind(null)) &&
+                Refuses(() => map.Assign(Role.Buttons, Source.Phone)) && Refuses(() => map.Add(Source.Phone)) &&
+                Refuses(() => removed.Assign(Role.Steering, Source.Phone)) &&
+                Refuses(() => store.SaveDevices(map with { Devices = (Source)8 })), "拒绝失配或重复设备");
+            foreach (string bad in new[] { "{", "{}", "{\"Version\":1,\"Devices\":3,\"Steering\":4,\"Buttons\":2,\"Pedals\":2,\"Dashboard\":0}" })
+            {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(folder, "devices.json"), bad);
+                var safe = new Profiles(folder);
+                Require(safe.InvalidDevices && !safe.Devices.CanStart && safe.Devices == DeviceMap.Empty, "损坏配置禁止启动");
+            }
+        }
+        finally { if (System.IO.Directory.Exists(folder)) System.IO.Directory.Delete(folder, true); }
+        proof.Add("设备：迁移、添加、移除、独立启用油刹与按键、仪表、文件往返、异常配置和缺失来源保护通过。");
     }
 }

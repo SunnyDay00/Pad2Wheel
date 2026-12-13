@@ -211,12 +211,12 @@ internal static partial class Verification
         foreach (int dpi in new[] { 96, 120, 144 })
         {
             profiles.Save(profiles.Settings with { Light = light });
-            foreach (string page in new[] { "home", "fh4", "ets2", "settings", "devices", "devices-phone", "home-narrow", "home-16x10" })
+            foreach (string page in new[] { "home", "fh4", "ets2", "settings", "devices", "devices-phone", "devices-empty", "home-phone", "pairing", "home-narrow", "home-16x10" })
             {
                 int width = page == "home-narrow" ? 1380 : page == "home-16x10" ? 1600 : 1920;
                 int height = page == "home-narrow" ? 1140 : page == "home-16x10" ? 1000 : 1080;
                 var state = sample with { Live = false, Game = "", OutputRate = 0 };
-                var view = window.VerifyPage(page.StartsWith("home") ? "home" : page, state);
+                var view = window.VerifyPage(page is "home-narrow" or "home-16x10" ? "home" : page, state);
                 var canvas = (Canvas)view;
                 var viewport = (FrameworkElement)window.Content;
                 var dip = new Size(width * 96.0 / dpi, height * 96.0 / dpi);
@@ -285,7 +285,7 @@ internal static partial class Verification
             window.VerifyPage("home", state);
             Require(window.VerifyShell.OutputState.Text == "● " + expected, "标题栏状态：" + expected);
         }
-        checks.Add("界面：真实 WPF 生成 100/125/150% 深浅两主题共 36 张渲染图（含 16:9、16:10 和窄窗）。检查贴边、状态文字、右栏控件边界和 -450.0° 数字间距。");
+        checks.Add("界面：真实 WPF 生成 100/125/150% 深浅两主题共 66 张渲染图（含 16:9、16:10 和窄窗）。检查贴边、状态文字、右栏控件边界和 -450.0° 数字间距。");
     }
 }
 

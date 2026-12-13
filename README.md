@@ -1,6 +1,6 @@
 # Pad2Wheel
 
-**第 1 阶段测试版**：[手机转向、独立仪表盘与验收清单](docs/STAGE1-PHONE.md)。默认仍用 G7 Pro；手机配对请进「设备与通道」。首次构建需联网还原 QRCoder。
+**第 1 阶段测试版**：[手机转向、独立仪表盘与验收清单](docs/STAGE1-PHONE.md)。首次仍用 G7 Pro。去「设备与通道」添加设备、选择用途，回「通用体感底座」连接、校准及回中。首次构建需联网还原 QRCoder。
 
 Pad2Wheel 用 GameSir G7 Pro 自带体感模拟最高 900° 的方向盘。Windows 11 x64 上通过 vJoy 输出转向、油门、刹车和常用按键，主要测试 G7 Pro 的 2.4 GHz 无线接收器。
 
@@ -21,7 +21,7 @@ dotnet build .\desktop-v1\G7Pro.csproj -c Release
 dotnet publish .\desktop-v1\G7Pro.csproj -c Release -r win-x64 --self-contained true -o .\artifacts\Pad2Wheel
 ```
 
-游戏输出需独立安装 [vJoy 2.2.2.0](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0)。如需防抢，再装官方 [HidHide](https://github.com/nefarius/HidHide/releases)。启动体感时，Windows 会请求授权启动临时服务。完成 60° 校准和回中，再切到已加入白名单的游戏。试完在软件内点「安全停止并退出」。
+游戏输出需独立安装 [vJoy 2.2.2.0](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0)。如需防抢，再装官方 [HidHide](https://github.com/nefarius/HidHide/releases)。启动 G7 Pro 体感时，Windows 会请求授权启动临时服务。手柄完成 60° 校准再回中，手机只需摆正停稳后手动回中，再切到已加入白名单的游戏。试完在软件内点「安全停止并退出」。
 
 ## 本机自测
 

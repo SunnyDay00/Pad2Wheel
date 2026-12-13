@@ -85,7 +85,7 @@ internal sealed record LanAdapter(string Name, IPAddress Address, int Prefix)
     }
 }
 
-internal readonly record struct PhoneSample(long Sequence, double Time, double Angle, Vec Gyro, Vec Gravity, long At)
+internal readonly record struct PhoneSample(long Sequence, double Time, double Angle, Vec Gyro, Vec Gravity, long At, double DispatchMs = -1)
 {
     internal Frame Frame => new(At, Gyro, Gravity);
     internal bool Valid => Sequence > 0 && double.IsFinite(Time) && Time >= 0 &&
@@ -97,6 +97,8 @@ internal sealed class PhoneWheel
 {
     private Vec zero;
     private double lastAngle, corrected, lastTime;
+    private double? previewOrigin;
+    internal double Preview => Centered ? corrected : sample.Angle - (previewOrigin ?? sample.Angle);
     private long stillSince;
     private PhoneSample sample;
     internal bool Centered { get; private set; }
@@ -104,6 +106,7 @@ internal sealed class PhoneWheel
 
     internal void Invalidate()
     {
+        previewOrigin = null;
         Centered = false;
         stillSince = 0;
     }
@@ -121,6 +124,7 @@ internal sealed class PhoneWheel
 
     internal void Update(PhoneSample next)
     {
+        previewOrigin ??= next.Angle;
         sample = next;
         var plane = new Vec(next.Gravity.X, next.Gravity.Y, 0);
         bool reliable = plane.Length > 5.5 && next.Gravity.Length is >= 8.4 and <= 11.3;
@@ -150,17 +154,58 @@ internal sealed class PhoneInput : IMotionSource
     private readonly object sync = new();
     private PhoneSample? pending, diagnostic;
     internal PhoneSample? Diagnostic { get { lock (sync) return diagnostic; } }
+    private long skipped;
+    private double sampleInterval, arrivalInterval;
+    internal (double Sensor, double Arrival, long Skipped) Intervals
+    {
+        get { lock (sync) return (sampleInterval, arrivalInterval, skipped); }
+    }
     private bool interrupted;
     private bool center;
     internal PhoneSample Current { get; private set; }
     public string Name => "手机陀螺仪";
-    public void Open(CancellationToken token) => token.ThrowIfCancellationRequested();
+    public void Open(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        // The new drive session has no previous pose, so a pre-start reset is not a disconnect.
+        lock (sync) Clear(false);
+    }
     public void Check() { }
     public void Heartbeat(long now) { }
     public void Dispose() => Interrupt();
-    internal void Offer(PhoneSample sample) { lock (sync) pending = diagnostic = sample; }
-    internal void Interrupt() { lock (sync) { interrupted = true; pending = diagnostic = null; center = false; } }
-    internal void RequestCenter() { lock (sync) center = true; }
+    internal void Offer(PhoneSample sample)
+    {
+        lock (sync)
+        {
+            if (diagnostic is { } previous)
+            {
+                long steps = sample.Sequence - previous.Sequence;
+                sampleInterval = (sample.Time - previous.Time) / Math.Max(1, steps);
+                arrivalInterval = Frame.Seconds(sample.At, previous.At) * 1000;
+                skipped += Math.Max(0, steps - 1) + (pending.HasValue ? 1 : 0);
+            }
+            pending = diagnostic = sample;
+            Monitor.Pulse(sync);
+        }
+    }
+    // New movement wakes the control thread immediately. Keep a bounded timeout for
+    // XInput, cancellation and disconnect checks even if no sensor event is delivered.
+    internal void WaitForUpdate()
+    {
+        lock (sync)
+            if (!interrupted && !center && !pending.HasValue) Monitor.Wait(sync, 2);
+    }
+    private void Clear(bool notify)
+    {
+        interrupted = notify;
+        pending = diagnostic = null;
+        skipped = 0;
+        sampleInterval = arrivalInterval = 0;
+        center = false;
+        Monitor.Pulse(sync);
+    }
+    internal void Interrupt() { lock (sync) Clear(true); }
+    internal void RequestCenter() { lock (sync) { center = true; Monitor.Pulse(sync); } }
     internal bool TakeCenter() { lock (sync) { bool pressed = center; center = false; return pressed; } }
 
     public bool Drain(Action<Frame> consume)

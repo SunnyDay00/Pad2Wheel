@@ -32,14 +32,15 @@ namespace G7Pro
             foreach (var line in proof) Console.WriteLine(line);
             await Handshake(true);
             await Handshake(false);
+            await Handshake(true, false);
             Console.WriteLine("PASS: HTTPS, WSS, same-origin, pairing, replay/timeout, steering and independent dashboard.");
         }
 
-        static async Task Handshake(bool steering)
+        static async Task Handshake(bool steering, bool showDashboard = true)
         {
             int centered = 0;
             var host = new PhoneHost(new("test", IPAddress.Loopback, 8), steering,
-                () => new Telemetry("fixture", 4, true, true, true, -450, 200, 15, 61), () => centered++);
+                () => new Telemetry("fixture", 4, true, true, true, -450, 200, 15, 61), () => centered++, showDashboard);
             using var deadline = new CancellationTokenSource(12000);
             var ct = deadline.Token;
             await host.StartAsync();
@@ -82,14 +83,18 @@ namespace G7Pro
                 Require(auth.GetProperty("steering").GetBoolean() == steering && !host.PinAvailable, "paired role");
                 using (var other = await Connect(key)) Require(await Read(other) == "", "second simultaneous client refused");
                 var dashboard = JsonDocument.Parse(await Read(conn)).RootElement;
-                Require(dashboard.GetProperty("angle").GetDouble() == -450 && dashboard.GetProperty("gas").GetInt32() == 200,
-                    "dashboard telemetry");
+                Require(auth.GetProperty("dashboard").GetBoolean() == showDashboard, "independent dashboard capability");
+                if (showDashboard)
+                    Require(dashboard.GetProperty("angle").GetDouble() == -450 && dashboard.GetProperty("gas").GetInt32() == 200,
+                        "dashboard telemetry");
+                else Require(!dashboard.TryGetProperty("angle", out _) && !dashboard.TryGetProperty("gas", out _),
+                    "steering-only link sends no dashboard values");
                 long stamp = dashboard.GetProperty("echo").GetInt64();
                 async Task Send(string text) => await conn.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, ct);
                 if (steering)
                 {
                     Require(!host.Input.Drain(_ => { }), "new connection reset");
-                    await Send($"[{stamp},1,100,31,0,0,0,9.81,0,0]");
+                    await Send($"[{stamp},1,100,31,0,0,0,9.81,0,0,0]");
                     bool received = false;
                     while (!received)
                     {
@@ -99,8 +104,18 @@ namespace G7Pro
                     Require(host.Input.Current.Angle == 31, "raw packet processed");
                 }
                 await Send($"[{stamp},1]");
-                while (steering ? !host.Input.TakeCenter() : centered == 0) await Task.Delay(2, ct);
-                await Send(steering ? $"[{stamp},1,101,40,0,0,0,9.81,0,0]" : $"[{stamp},2,101,40,0,0,0,9.81,0,0]");
+                if (showDashboard)
+                {
+                    while (steering ? !host.Input.TakeCenter() : centered == 0) await Task.Delay(2, ct);
+                }
+                else
+                {
+                    // Acknowledged by the following valid frame, not an arbitrary sleep.
+                    await Send($"[{stamp},2,116,32,0,0,0,9.81,0,0,4]");
+                    while (host.Input.Diagnostic?.Sequence != 2) await Task.Delay(2, ct);
+                    Require(!host.Input.TakeCenter() && centered == 0, "no remote center without dashboard assignment");
+                }
+                await Send(steering ? $"[{stamp},1,101,40,0,0,0,9.81,0,0,0]" : $"[{stamp},2,101,40,0,0,0,9.81,0,0,0]");
                 while (host.Connected) await Task.Delay(2, ct);
                 if (steering) Require(!host.Input.Drain(_=>{}), "replay disconnect");
                 using (var badPin = await Connect(host.PairCode)) Require(await Read(badPin) == "", "single-use manual code");

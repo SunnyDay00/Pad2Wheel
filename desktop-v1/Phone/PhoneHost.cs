@@ -14,7 +14,7 @@ using G7Probe;
 
 namespace G7Pro;
 
-internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetry> snapshot, Action dashboardCenter)
+internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetry> snapshot, Action dashboardCenter, bool dashboard = true)
 {
     internal const int Port = 38671;
     internal string Origin => $"https://{adapter.Address}:{Port}";
@@ -142,7 +142,7 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
             owns = true;
             Interlocked.Exchange(ref pinUsed, 1);
             if (steering) Input.Interrupt();
-            await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { key, steering }),
+            await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { key, steering, dashboard }),
                 WebSocketMessageType.Text, true, token.Token);
             var send = SendDashboard(socket, token.Token);
             try
@@ -154,9 +154,9 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
                 {
                     token.CancelAfter(2000);
                     var msg = await socket.ReceiveAsync(data.AsMemory(), token.Token);
+                    long now = Stopwatch.GetTimestamp();
                     if (!msg.EndOfMessage || msg.MessageType != WebSocketMessageType.Text) break;
                     var packet = JsonSerializer.Deserialize<double[]>(data.AsSpan(0, msg.Count));
-                    long now = Stopwatch.GetTimestamp();
                     if (packet == null || packet.Length < 2 || !double.IsFinite(packet[0]) || packet[0] < 0 ||
                         packet[0] > 9007199254740991L) break;
                     long echo = (long)packet[0];
@@ -170,16 +170,17 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
                     if (packet.Length == 2 && packet[1] == 0) continue;
                     if (packet.Length == 2 && packet[1] == 1)
                     {
-                        if (Frame.Seconds(now, lastCenter) >= .4)
+                        if (dashboard && Frame.Seconds(now, lastCenter) >= .4)
                         {
                             if (steering) Input.RequestCenter(); else dashboardCenter();
                             lastCenter = now;
                         }
                         continue;
                     }
-                    if (!steering || packet.Length != 10 || packet[1] != Math.Truncate(packet[1])) break;
+                    if (!steering || packet.Length != 11 || packet[1] != Math.Truncate(packet[1])) break;
                     var frame = new PhoneSample((long)packet[1], packet[2], packet[3],
-                        new(packet[4], packet[5], packet[6]), new(packet[7], packet[8], packet[9]), now);
+                        new(packet[4], packet[5], packet[6]), new(packet[7], packet[8], packet[9]), now, packet[10]);
+                    if (!double.IsFinite(frame.DispatchMs) || frame.DispatchMs is < -1 or >= 250) break;
                     if (!frame.Valid || frame.Sequence <= lastSeq || frame.Time <= lastTime) break;
                     if (lastSeq > 0)
                     {
@@ -212,8 +213,10 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
         do
         {
             var view = snapshot();
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new {
-                echo = (long)(Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency)),
+            long echo = (long)(Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency));
+            var bytes = !dashboard ? JsonSerializer.SerializeToUtf8Bytes(new { echo, running = view.Running }) :
+                JsonSerializer.SerializeToUtf8Bytes(new {
+                echo,
                 angle = Math.Round(view.Angle, 1), gas = view.Throttle, brake = view.Brake,
                 hz = Math.Round(view.InputRate), ping = Ping, ready = view.Fresh && view.Stage == 4,
                 running = view.Running, live = view.Live, stage = view.Stage, fresh = view.Fresh

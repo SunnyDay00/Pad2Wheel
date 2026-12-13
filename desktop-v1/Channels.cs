@@ -13,6 +13,7 @@ internal sealed record ChannelSetup(
     string Buttons = ChannelSetup.XInputButtons,
     bool Dashboard = false, PhoneInput Phone = null)
 {
+    internal const string Off = "off";
     internal const string PhoneMotion = "phone-imu";
     internal const string G7ProMotion = "g7pro-imu";
     internal const string XInputTriggers = "xinput-triggers";
@@ -77,19 +78,34 @@ internal sealed class InputMixer(IPedalSource pedals, IButtonSource buttons)
 
 internal static class Channels
 {
-    internal static (IMotionSource Motion, InputMixer Mixer) Create(ChannelSetup setup, bool wireless)
+    // Only an explicitly disabled channel may contribute a constant neutral reading.
+    private sealed class NoPedals : IPedalSource
+    {
+        public string Name => "油刹未启用";
+        public void Open() { }
+        public PedalReading Read(long now) => new(true, false, 0, 0);
+    }
+    private sealed class NoButtons : IButtonSource
+    {
+        public string Name => "按键未启用";
+        public void Open() { }
+        public ButtonReading Read(long now) => new(true, false, 0);
+    }
+    internal static (IMotionSource Motion, InputMixer Mixer) Create(ChannelSetup setup, bool wireless, XInputPad testPad = null)
     {
         setup ??= ChannelSetup.Default;
-        XInputPad pad = null;
+        XInputPad pad = testPad;
         XInputPad SharedPad() => pad ??= new XInputPad();
 
         IPedalSource pedals = setup.Pedals switch
         {
+            ChannelSetup.Off => new NoPedals(),
             ChannelSetup.XInputTriggers => SharedPad().Triggers,
             _ => throw new UserIssue($"不认识的踏板来源：{setup.Pedals}。")
         };
         IButtonSource buttons = setup.Buttons switch
         {
+            ChannelSetup.Off => new NoButtons(),
             ChannelSetup.XInputButtons => SharedPad().Keys,
             _ => throw new UserIssue($"不认识的按键来源：{setup.Buttons}。")
         };
