@@ -504,6 +504,7 @@ internal sealed partial class MainWindow : Window
         }
         Canvas tuning = Panel(canvas, 25, 214, 793, 706, true);
         Add(tuning, Text("转向手感", 22, strong: true), 23, 22, 180);
+        Add(tuning, Text("驾驶中改手感，摆正并松开输入后生效", 13, colors.Muted), 450, 69, 320);
         AddGripOverride(tuning, game);
         Add(tuning, Action("自检", CheckEnvironment), 494, 20, 64, 35);
         Add(tuning, Action(game.Allowed ? "白名单已开" : "加入白名单",
@@ -697,6 +698,7 @@ internal sealed partial class MainWindow : Window
         Add(protection, Action("恢复全局默认设置", ResetPreferences), 23, 149, 174, 39);
         Add(protection, Action("彻底卸载体感服务", RemoveService), 209, 149, 174, 39);
         Add(protection, Action("安全停止并退出", Close), 395, 149, 174, 39);
+        Add(protection, Action("环境与安装指引", () => SetupChecklist()), 581, 149, 174, 39);
         if (store.Skipped > 0)
             Add(protection, Text($"已保留并跳过 {store.Skipped} 个无法识别的配置文件。", 14, colors.Warm), 23, 211, 1160);
     }

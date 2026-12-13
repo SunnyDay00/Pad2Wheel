@@ -6,6 +6,12 @@ namespace G7Pro;
 internal sealed record GameProfile(string Id, string Name, string Process, bool Allowed, int Range,
     double Deadzone, string Curve, bool OwnRate, int Done, bool SteamInputOff, string Executable = null, bool? GripFeedback = null, string[] CheckedActions = null, string Guide = null)
 {
+    internal static GameProfile ForOutput(GameProfile previous, GameProfile next, double angle, G7Probe.Pad pad, bool fresh)
+    {
+        if (next == null || previous == null || previous.Id != next.Id) return next;
+        return fresh && Math.Abs(angle) <= 1 && pad.Throttle <= 3 && pad.Brake <= 3 && pad.Buttons == 0 ? next : previous;
+    }
+
     internal double Output(double angle)
     {
         double limit = Range / 2.0;

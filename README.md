@@ -2,17 +2,19 @@
 
 **把手柄、手机和自制外设，组合成一只 Windows 虚拟方向盘。**
 
-可以只用 GameSir G7 Pro，转动手柄控制方向，扳机控制油刹。也可以把手机固定在转盘中央，让手机负责转向和仪表，手柄继续管油刹与按键。以后接上独立踏板，只换油刹来源即可，不必重做整套配置。
+可以只用 GameSir G7 Pro，转动手柄控制方向，扳机控制油刹。也可以把手机固定在转盘中央，让手机负责转向和仪表，手柄继续管油刹与按键。接上独立踏板后只换油刹来源。不用手柄时，取消 XInput 按键和 LT/RT 辅助分配即可。
 
 *Mix phone motion, gamepad controls and DIY inputs into one virtual racing wheel on Windows via vJoy.*
 
-[手机配对与排障](docs/STAGE1-PHONE.md) · [外设接入与示例](docs/INPUT-PROVIDERS.md) · [握把反馈](docs/GRIP.md)
+[Windows 初次使用与配置恢复](docs/WINDOWS-SETUP.md) · [手机配对与排障](docs/STAGE1-PHONE.md) · [外设接入与示例](docs/INPUT-PROVIDERS.md) · [握把反馈](docs/GRIP.md)
 
 ## 第一次使用
 
 **「设备与通道」决定谁负责什么，「通用体感底座」负责连接、校准和回中。** 设备分配跨游戏共用；每款游戏可单独设置转向范围（360° / 540° / 720° / 900°）、死区、曲线和前台白名单。
 
 ### 1. 准备 Windows 电脑
+
+若已有可信的自包含包，完整解压后运行 G7Pro.exe，按首次指引只读检查驱动，不需要 SDK。以下 SDK 和构建命令只针对源码用户。
 
 - Windows 11 x64、PowerShell 和 [.NET 10 x64 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。首次构建需联网还原 NuGet 依赖。
 - 单独安装 [vJoy 2.2.2.0](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0)，驱动和接口 DLL 要同版。启用**设备 1**，勾选 X、Y、Z 三轴，按钮建议设为 16 个（至少 14 个）。
@@ -47,7 +49,7 @@ Start-Process .\desktop-v1\bin\Release\net10.0-windows\G7Pro.exe
 
 ### 4. 进入游戏
 
-切到已允许的前台游戏，松开油刹，确认底座显示「方向盘输出中」。在游戏里选择虚拟方向盘，核对 **X 转向、Y 油门、Z 刹车** 和按键。内置 Steam 版《极限竞速：地平线 4》和《欧洲卡车模拟 2》的键位导入、备份与还原，也可添加自定义游戏。已有自定义键位时先核对，不必为了试转向而重新导入。
+切到已允许的前台游戏，松开油刹，确认底座显示「方向盘输出中」。在游戏里选择虚拟方向盘，核对 **X 转向、Y 油门、Z 刹车** 和按键。Steam 版《极限竞速：地平线 4》和《欧洲卡车模拟 2》可按轴预览变更、逐次备份与还原。添加自定义游戏可选 FH5 或 BeamNG.drive 的 PC 参考向导（未实测，不写游戏文件），新游戏需另行勾选白名单。已有自定义键位时先核对，不必为了试转向而重新导入。
 
 **模型能转不等于游戏在收输入。** 「等待手动回中」时只能预览。手机转向中断会停止输出；同一连接恢复后即使还能看到原角度，也要摆正并手动回中。换来源前先安全停止并关闭配对，结束时点「安全停止并退出」。
 
@@ -79,10 +81,10 @@ Get-Content -LiteralPath (Join-Path $checkDir '本机验收.txt') -Encoding UTF8
 if ($check.ExitCode -ne 0) { throw 'Pad2Wheel 自测失败' }
 ```
 
-若要把 .NET 运行库一起打包，先构建体感服务，再发布到新的输出目录。vJoy 驱动仍需单独安装。
+若要把 .NET 运行库一起打包，可在 Windows x64 的源码根目录执行以下脚本。它先构建配套服务，再发布到全新目录并生成 ZIP 和 SHA-256。不会签名、上传或安装驱动。
 
 ```powershell
-dotnet publish .\desktop-v1\G7Pro.csproj -c Release -r win-x64 --self-contained true -o .\artifacts\Pad2Wheel
+powershell -NoProfile -File .\desktop-v1\Publish-Windows.ps1
 ```
 
 更多测试命令见[手机与浏览器回归](docs/STAGE1-PHONE.md)和[外设模拟器与程序程序集验证](docs/INPUT-PROVIDERS.md)。

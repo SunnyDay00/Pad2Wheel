@@ -12,6 +12,7 @@
     <Compile Include="../../desktop-v1/GameConfig.cs;../../desktop-v1/GameChanges.cs" />
     <EmbeddedResource Include="../../desktop-v1/Assets/TruckBindings.sii" LogicalName="G7Pro.TruckBindings.sii" />
     <EmbeddedResource Include="../../desktop-v1/Assets/ForzaWheel.xml" LogicalName="G7Pro.ForzaWheel.xml" />
+    <Compile Include="../../desktop-v1/InputIsolation.cs" />
     <Compile Include="../../desktop-v1/LogicalOutputs.cs" />
     <Compile Include="../../desktop-v1/Extensions/*.cs" />
     <Compile Include="../../desktop-v1/InputProvider.cs;../../desktop-v1/PresentationMeter.cs;../../desktop-v1/DeviceMap.cs;../../desktop-v1/VerificationDrive.cs;../../desktop-v1/Engine.cs;../../desktop-v1/Channels.cs;../../desktop-v1/Profiles.cs;../../desktop-v1/VerificationChannels.cs;../../desktop-v1/DesktopVJoy.cs;../../desktop-v1/GameExecutable.cs" />

@@ -4,6 +4,16 @@ namespace G7Pro;
 
 internal static partial class Verification
 {
+    private sealed class Rules(HideRules state) : IHideRules
+    {
+        public HideRules State = state;
+        public HideRules Read() => State;
+        public void Active(bool value) => throw new Exception("unexpected activation");
+        public void Inverse(bool value) => throw new Exception("unexpected mode");
+        public void Devices(string[] values) => throw new Exception("unexpected devices");
+        public void Apps(string[] values) => throw new Exception("unexpected apps");
+        public void Dispose() { }
+    }
     private static void TestChanges()
     {
         var dir = Path.Combine(Path.GetTempPath(),"P2W-game-"+Guid.NewGuid().ToString("N"));
@@ -15,6 +25,24 @@ internal static partial class Verification
         }
         try
         {
+            var old = Profiles.Forza;
+            var updated = old with { Range=540 };
+            Require(GameProfile.ForOutput(old,updated,60,default,true)==old &&
+                GameProfile.ForOutput(old,updated,0,new() { Throttle=200 },true)==old &&
+                GameProfile.ForOutput(old,updated,0,default,false)==old &&
+                GameProfile.ForOutput(old,updated,0,default,true)==updated &&
+                GameProfile.ForOutput(old,null,60,default,true)==null,"neutral tuning application");
+            var fake = new Rules(new(false,false,[],[]));
+            var controls = new InputIsolation(dir,()=>fake);
+            Require(!controls.HasExternalRules(),"unused driver");
+            foreach (var state in new HideRules[] { new(false,false,["foreign"],[]), new(false,false,[],["existing"]), new(true,false,[],[]), new(false,true,[],[]) })
+            {
+                fake.State = state;
+                Require(controls.HasExternalRules(),"external rules including disabled");
+                Reject(()=>controls.Change(Profiles.Forza,null,true,running:_=>false));
+                Require(fake.State==state && !Directory.EnumerateFiles(dir).Any(),"no takeover");
+            }
+            Console.WriteLine("PASS: untouched inactive and active HidHide rules, inverse mode and foreign app/device lists");
             foreach (var guide in new[]{"fh5","beam"})
             {
                 var reference = Profiles.Forza with { Id=Guid.NewGuid().ToString("N"), Guide=guide, Allowed=false, Process=guide+".exe" };

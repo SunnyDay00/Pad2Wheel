@@ -134,7 +134,17 @@ internal sealed class InputIsolation(string root, Func<IHideRules> open = null)
         if (saved?.Pending is not null) throw new InvalidOperationException("上次切换未完成，再试一次可尝试恢复。");
         if (saved is not null && !saved.Current.Same(actual))
             throw new InvalidOperationException("HidHide 规则已在外部改动。");
-        return saved is null && actual.Active;
+        return saved is null && External(actual);
+    }
+
+    private static bool External(HideRules actual) =>
+        actual.Active || actual.Inverse || actual.Apps.Length != 0 || actual.Devices.Length != 0;
+
+    internal string[] InspectReceiver()
+    {
+        var devices = GetReceiver();
+        RequireReceiver(devices,null);
+        return devices;
     }
 
     internal string Change(GameProfile game, string gameExe, bool enable, string[] devices = null,
@@ -149,8 +159,8 @@ internal sealed class InputIsolation(string root, Func<IHideRules> open = null)
         if (saved is null)
         {
             if (!enable) return "这款游戏的防抢输入已关闭。";
-            if (actual.Active)
-                throw new InvalidOperationException("HidHide 已有生效规则。若正用此前的《地平线 4》试验包，请先运行修订包的「撤回FH4隔离」，再回来开启。");
+            if (External(actual))
+                throw new InvalidOperationException("HidHide 已有外部名单或模式（包括未启用名单），请用原工具管理。");
             saved = new(actual, actual, []);
         }
 

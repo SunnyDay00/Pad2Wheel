@@ -85,7 +85,7 @@ internal static partial class Verification
 
     private static void TestIsolation(string scratch, List<string> checks)
     {
-        var original = new HideRules(false, false, [@"\Device\HarddiskVolume1\Tools\Client.exe"], [@"HID\VID_0000&PID_0001\original"]);
+        var original = new HideRules(false, false, [], []);
         var driver = new FakeHide(original);
         var integration = new InputIsolation(Path.Combine(scratch, "isolation"), () => driver);
         string[] receiver = [@"USB\VID_3537&PID_1004\test", @"USB\VID_045E&PID_02FF&IG_00\test", @"HID\VID_045E&PID_02FF&IG_00\test"];
@@ -95,6 +95,11 @@ internal static partial class Verification
         string Native(string file) => @"\Device\HarddiskVolume1\Test\" + Path.GetFileName(file);
         bool Closed(string _) => false;
         Require(!integration.HasExternalRules(), "没有启用规则时不显示外部防抢");
+        var dormant = original with { Apps = [@"\Device\HarddiskVolume1\Tools\Client.exe"] };
+        driver.Current = dormant;
+        Require(integration.HasExternalRules(), "未启用的外部名单也禁止接管");
+        RequireThrows(() => integration.Change(Profiles.Forza, fh4, true, receiver, Native, Closed), "阻断覆盖外部名单");
+        Require(driver.Current.Same(dormant), "未启用的外部名单完整保留");
         var external = new HideRules(true, true, [Native(fh4)], receiver);
         driver.Current = external;
         Require(integration.HasExternalRules() && !integration.Saved("fh4").HasGames, "识别外部防抢并与软件名单区分");

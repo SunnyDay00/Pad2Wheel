@@ -39,7 +39,7 @@ internal sealed partial class MainWindow
         }
 
         Add(binding, new Border { Background = colors.Edge }, 24, 132, 479, 1);
-        Add(binding, Text("防止手柄抢输入", 17, strong: true), 24, 148, 263);
+        Add(binding, Text("防抢 · 仅 G7 Pro 2.4G", 17, strong: true), 24, 148, 263);
         var state = IsolationState(game.Id, out string error);
         var summary = Text(error ?? (state.Paused && state.Configured ? "已配置 · 总闸已暂停" :
             state.Configured ? "已配置" : "关闭 · 按需开启"), 12, error is null ? colors.Muted : colors.Warm);
@@ -66,7 +66,7 @@ internal sealed partial class MainWindow
                 external = await Task.Run(isolation.HasExternalRules);
                 if (external)
                 {
-                    summary.Text = "HidHide 外部规则开启 · 请到原设置工具管理";
+                    summary.Text = "HidHide 已有外部设置 · 请到原设置工具管理";
                     summary.ToolTip = ExternalIsolationHelp;
                     summary.Foreground = colors.Warm;
                     toggle.Content = "说明";
@@ -144,7 +144,7 @@ internal sealed partial class MainWindow
             {
                 external = await Task.Run(isolation.HasExternalRules);
                 if (!external) return;
-                summary.Text = "HidHide 外部规则开启";
+                summary.Text = "HidHide 已有外部设置";
                 summary.Foreground = colors.Warm;
                 toggle.Content = "说明";
                 toggle.ToolTip = ExternalIsolationHelp;
@@ -202,8 +202,18 @@ internal sealed partial class MainWindow
                 SaveExecutable(id, file);
                 return "已记住这款游戏的主程序。";
             }
+            if (await Task.Run(isolation.HasExternalRules)) return ExternalIsolationHelp;
+            var devices = saved.Paused ? null : await Task.Run(isolation.InspectReceiver);
+            string target = devices == null ? "总闸已暂停，仅更新名单。恢复后才会对已登记的接收器生效。" :
+                "与防抢名单内其他游戏共用同一只接收器。以下是设备节点：\n" + string.Join("\n",devices);
+            if (MessageBox.Show(this, file + "\n\n" + target, "确认游戏与 G7 Pro 2.4G 防抢范围",
+                MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.Cancel) != MessageBoxResult.OK) return null;
             string result = await Task.Run(() => WithIsolationLock(() =>
-                isolation.Change(game, file, true, requireStopped: ServiceAccess.RequireStopped)));
+            {
+                if (devices != null && !HideRules.SetEquals(devices,isolation.InspectReceiver()))
+                    throw new InvalidOperationException("接收器已变化，请重新核对。");
+                return isolation.Change(game, file, true, devices, requireStopped: ServiceAccess.RequireStopped);
+            }));
             try { SaveExecutable(id, file); }
             catch (Exception failure) { result += "\n防抢名单已记住路径。另存到游戏配置时遇到问题：" + ConfigError(failure); }
             return result;

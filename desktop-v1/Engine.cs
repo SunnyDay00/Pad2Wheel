@@ -122,6 +122,7 @@ internal sealed class Engine
             bool wasFresh = false;
             Pad previousPad = default;
             double previousTurn = 0, outputMs = -1;
+            GameProfile tuning = null;
             while (!token.IsCancellationRequested)
             {
                 long now = Stopwatch.GetTimestamp();
@@ -191,6 +192,9 @@ internal sealed class Engine
                     previouslySent = false;
                     activeId = nextId;
                 }
+                // Tuning changes may be previewed immediately but must not step the
+                // virtual wheel while negotiating a turn or holding a control.
+                tuning = GameProfile.ForOutput(tuning, profile, session.Angle, pad, fresh);
                 bool live = profile is not null && (external == null || previouslySent || pad.Buttons == 0) && session.MaySend(fresh, pad);
                 if (external != null && !fresh) external.Reset();
                 if (!live)
@@ -207,7 +211,7 @@ internal sealed class Engine
                 }
                 else
                 {
-                    double turn = profile.Output(session.Angle);
+                    double turn = tuning.Output(session.Angle);
                     if (output is null)
                     {
                         Diagnostics.Write("acquiring vJoy device");
