@@ -17,6 +17,8 @@ namespace G7Pro;
 internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetry> snapshot, Action dashboardCenter, bool dashboard = true)
 {
     internal const int Port = 38671;
+    private volatile bool raceEnabled;
+    internal bool RaceEnabled { get => dashboard && raceEnabled; set => raceEnabled = dashboard && value; }
     internal string Origin => $"https://{adapter.Address}:{Port}";
     private readonly string key = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
     internal string Link => Origin + "/#" + key;
@@ -209,15 +211,20 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
 
     private async Task SendDashboard(WebSocket socket, CancellationToken token)
     {
+        using var feed = new RaceFeed();
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
         do
         {
             var view = snapshot();
+            var race = RaceEnabled ? feed.Poll(view, true, Stopwatch.GetTimestamp()) : null;
+            if (race == null) feed.Dispose();
             long echo = (long)(Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency));
             var bytes = !dashboard ? JsonSerializer.SerializeToUtf8Bytes(new { echo, running = view.Running }) :
                 JsonSerializer.SerializeToUtf8Bytes(new {
                 echo,
                 angle = Math.Round(view.Angle, 1), gas = view.Throttle, brake = view.Brake,
+                preview = view.Preview.HasValue ? Math.Round(view.Preview.Value, 1) : (double?)null,
+                race = race == null ? null : new { state = race.State, kmh = race.Kmh, rpm = race.Rpm, limit = race.Limit, gear = race.Gear },
                 hz = Math.Round(view.InputRate), ping = Ping, ready = view.Fresh && view.Stage == 4,
                 running = view.Running, live = view.Live, stage = view.Stage, fresh = view.Fresh
             });

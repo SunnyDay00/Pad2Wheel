@@ -44,6 +44,19 @@ async function simulate(steering,dashboard=true,legacy=false) {
     assert.equal(disconnected,true);assert.match(fields.guide.textContent,/积压/);
     return;
   }
+  message({...frame,ready:false,live:false,stage:3,preview:-26});
+  assert.equal(fields.angle.textContent,'-26.0°');assert.match(fields.msg.textContent,/预览.*不输出/);
+  const race={state:'live',kmh:184,rpm:6870,gear:5,limit:8050};
+  for (const [gear,label] of [[0,'R'],[11,'N'],[5,'5']]) {
+    message({...frame,race:{...race,gear}});
+    assert.equal(fields.gear.textContent,label);assert.equal(fields.drive.hidden,false);
+    assert.equal(fields.speed.textContent,'184');assert.equal(fields.rpm.textContent,'6870 RPM');
+  }
+  for (const state of ['paused','stale','busy','waiting',undefined]) {
+    message({...frame,race:{...race,state}});
+    assert.equal(fields.drive.hidden,true);assert.equal(fields.speed.textContent,'—');
+    assert.match(fields.rpm.textContent,/右转/);assert.equal(fields.sweep.style.strokeDasharray,'10 100');assert.equal(fields.angle.textContent,'45.0°');
+  }
   message(frame);
   assert.equal(fields.angle.textContent,'45.0°'); assert.match(fields.stats.textContent,/14 ms/);
   assert.equal(awake,true); assert.equal(fields.center.disabled,false);

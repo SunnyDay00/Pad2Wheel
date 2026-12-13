@@ -39,30 +39,30 @@ internal static class Diagnostics
     {
         var dialog = new SaveFileDialog
         {
-            FileName = "G7Pro-闪退诊断.txt", Filter = "文本文件 (*.txt)|*.txt", AddExtension = true
+            FileName = "Pad2Wheel-闪退诊断.txt", Filter = "文本文件 (*.txt)|*.txt", AddExtension = true
         };
         if (dialog.ShowDialog() != true) return;
         try
         {
             File.WriteAllText(dialog.FileName, BuildReport(Root));
-            System.Windows.MessageBox.Show("已保存诊断。", "G7 PRO");
+            System.Windows.MessageBox.Show("已保存诊断。", "Pad2Wheel");
         }
         catch (Exception error)
         {
-            System.Windows.MessageBox.Show(Engine.Friendly(error), "G7 PRO");
+            System.Windows.MessageBox.Show(Engine.Friendly(error), "Pad2Wheel");
         }
     }
 
     internal static string BuildReport(string root)
     {
         Version version = Assembly.GetExecutingAssembly().GetName().Version;
-        var lines = new List<string> { $"G7 Pro {version} | {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}",
-            $"Windows {Environment.OSVersion.Version}", "", "最近的 G7 Pro 程序阶段" };
+        var lines = new List<string> { $"Pad2Wheel {version} | {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}",
+            $"Windows {Environment.OSVersion.Version}", "", "最近的 Pad2Wheel 程序阶段" };
         var trace = Path.Combine(root, TraceName);
         if (File.Exists(trace + ".previous")) lines.AddRange(File.ReadLines(trace + ".previous").TakeLast(80));
         if (File.Exists(trace)) lines.AddRange(File.ReadLines(trace).TakeLast(160));
         lines.Add("");
-        lines.Add("最近两天 Windows 记录的 G7 Pro 崩溃");
+        lines.Add("最近两天 Windows 记录的 Pad2Wheel 崩溃");
         const string query = "*[System[Provider[@Name='Application Error'] and EventID=1000 and " +
             "TimeCreated[timediff(@SystemTime) <= 172800000]] and EventData[Data[@Name='AppName']='G7Pro.exe' " +
             "or Data[@Name='AppName']='G7Pro.Motion.exe']]";

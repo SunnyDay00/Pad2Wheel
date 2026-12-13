@@ -94,7 +94,7 @@ internal sealed partial class MainWindow : Window
         Height = Math.Min(1000, SystemParameters.WorkArea.Height);
         MinWidth = Math.Min(900, SystemParameters.WorkArea.Width);
         MinHeight = Math.Min(570, SystemParameters.WorkArea.Height);
-        Title = "G7 PRO 无线虚拟方向盘";
+        Title = "Pad2Wheel · 多源虚拟方向盘";
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
@@ -242,11 +242,12 @@ internal sealed partial class MainWindow : Window
         var branding = new DockPanel { Margin = new Thickness(19, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
         branding.Children.Add(new PathIcon(colors.Accent, "M 0,15 L 9,2 H 16 L 7,15 Z M 10,15 L 19,2 H 26 L 17,15 Z M 20,15 L 29,2 H 36 L 27,15 Z")
             { Width = 35, Height = 15, Margin = new Thickness(0, 0, 10, 0) });
-        var brand = Text("G7 PRO", 27, digits: true, strong: true);
+        var brand = Text("PAD2WHEEL", 25, digits: true, strong: true);
+        brand.FontStyle = FontStyles.Italic;
         brand.TextWrapping = TextWrapping.NoWrap;
         brand.Margin = new Thickness(0, 0, 14, 0);
         branding.Children.Add(brand);
-        var description = Text("无线虚拟方向盘", 13, colors.Muted);
+        var description = Text("多源虚拟方向盘", 13, colors.Muted);
         description.VerticalAlignment = VerticalAlignment.Center;
         description.TextWrapping = TextWrapping.NoWrap;
         branding.Children.Add(description);
@@ -576,7 +577,7 @@ internal sealed partial class MainWindow : Window
         Add(binding, count, 372, 26, 131);
         Add(binding, progress, 25, 93, 477, 4);
         Add(binding, Text("游戏里的动作", 12, colors.Muted), 61, 117, 170);
-        Add(binding, Text("G7 Pro 操作", 12, colors.Muted, align: TextAlignment.Right), 370, 117, 123);
+        Add(binding, Text("输入操作", 12, colors.Muted, align: TextAlignment.Right), 370, 117, 123);
         void Count()
         {
             int done = System.Numerics.BitOperations.PopCount((uint)Find(game.Id).Done & ((1u << rows.Length) - 1));
@@ -642,7 +643,7 @@ internal sealed partial class MainWindow : Window
 
     private void Export(GameProfile game)
     {
-        var dialog = new SaveFileDialog { Filter = "JSON 配置 (*.json)|*.json", FileName = $"G7Pro-{game.Id}.json", AddExtension = true };
+        var dialog = new SaveFileDialog { Filter = "JSON 配置 (*.json)|*.json", FileName = $"Pad2Wheel-{game.Id}.json", AddExtension = true };
         if (dialog.ShowDialog(this) != true) return;
         try { File.WriteAllText(dialog.FileName, Profiles.Json(game)); }
         catch (Exception error) { Banner(error.Message); }
@@ -893,7 +894,7 @@ internal sealed partial class MainWindow : Window
         if (page == "home")
         {
             homeStart.Content = s.Running ? "安全停止" : !Map.CanStart ? "分配转向" :
-                phoneSteering ? phoneHost?.Connected == true ? "启动手机转向" : "扫码连接手机" : "连接并启动 G7";
+                phoneSteering ? phoneHost?.Connected == true ? "启动手机转向" : "扫码连接手机" : "连接并启动手柄";
             homeStart.IsEnabled = !changingHost && !clearing;
             homeCenter.IsEnabled = s.Fresh && s.Stage >= 3;
         }
@@ -1026,7 +1027,7 @@ internal sealed partial class MainWindow : Window
 
     private void Banner(string message)
     {
-        var dialog = Dialog("G7 PRO", 522, 227);
+        var dialog = Dialog("Pad2Wheel", 522, 227);
         var body = (Canvas)dialog.Content;
         Add(body, Text(message, 15), 23, 69, 475, 105);
         Button ok = Action("确定", dialog.Close, true);

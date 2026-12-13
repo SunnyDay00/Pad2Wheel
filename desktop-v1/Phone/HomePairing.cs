@@ -9,6 +9,7 @@ namespace G7Pro;
 
 internal sealed partial class MainWindow
 {
+    private bool raceEnabled;
     private bool changingHost, pairingOpen, expanded, closeOnPair;
     private PhoneHost phoneHost;
     private LanAdapter selectedLan;
@@ -71,8 +72,8 @@ internal sealed partial class MainWindow
         Add(pairing, details, 610, 137, 191, 50);
         simpleGuide = new Canvas { Visibility = expanded ? Visibility.Collapsed : Visibility.Visible };
         Add(pairing, simpleGuide, 24, 207, 800, 156);
-        Add(simpleGuide, Text(phoneSteering ? "手机平贴在转盘轴心，屏幕朝自己，锁定屏幕方向。" : "不使用手机？保留 G7 Pro 全套，照常启动和校准。", 17, strong:true), 0, 3, 806, 36);
-        Add(simpleGuide, Text(phoneSteering ? "电脑可以插网线。手机连同一路由器的 Wi-Fi，扫码后允许运动权限，再点首页「启动」。摆正静止半秒，松开扳机和按键，点「回中」。" : "需要仪表盘时，先启动 G7 Pro，再回来扫码。手机只显示状态并支持回中，不替代手柄转向。", 16, colors.Muted), 0, 45, 803, 63);
+        Add(simpleGuide, Text(phoneSteering ? "手机平贴在转盘轴心，屏幕朝自己，锁定屏幕方向。" : "独立仪表盘  /  不读取手机运动传感器。", 17, strong:true), 0, 3, 806, 36);
+        Add(simpleGuide, Text(phoneSteering ? "电脑可以插网线。手机连同一路由器的 Wi-Fi，扫码后允许运动权限，再点首页「启动」。摆正静止半秒，松开扳机和按键，点「回中」。" : "需要仪表盘时，先启动转向设备，再回来扫码。手机只显示状态并支持回中，不替代手柄转向。", 16, colors.Muted), 0, 45, 803, 63);
         Add(simpleGuide, Text("证书告警请先核对指纹。防火墙仅允许专用网络。连接失败请查看「网络与证书」。", 14, colors.Warm), 0, 115, 806, 40);
         pairingDetails = new Canvas { Visibility = expanded ? Visibility.Visible : Visibility.Collapsed };
         Add(pairing, pairingDetails, 24, 204, 828, 166);
@@ -103,13 +104,28 @@ internal sealed partial class MainWindow
         Add(pairing, Text(phoneHost?.Origin ?? "仅限同一局域网", 16, colors.Muted, align: TextAlignment.Center), 867, 281, 426, 33);
         pairCode = Text("", 17, colors.Accent, strong: true, align: TextAlignment.Center);
         Add(pairing, pairCode, 864, 320, 430, 47);
+        if (Map.Dashboard == Source.Phone)
+        {
+            var fh4 = new CheckBox
+            {
+                Content = "接收 FH4 实时仪表  ·  仅限本机 UDP 127.0.0.1:31364，与独立震动试验二选一",
+                IsChecked = raceEnabled, Foreground = colors.Ink, FontSize = 15,
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            fh4.Click += (_, _) =>
+            {
+                raceEnabled = fh4.IsChecked == true;
+                if (phoneHost != null) phoneHost.RaceEnabled = raceEnabled;
+            };
+            Add(pairing, fh4, 25, 374, 875, 38);
+        }
         Add(pairing, Action("返回底座", () => { pairingOpen = false; Rebuild(); }), 1097, 373, 192, 40);
     }
 
     private async Task StartPhone()
     {
         if (selectedLan == null || phoneHost != null || changingHost || clearing) return;
-        if (!phoneSteering && !engine.Busy) { Banner("请先启动 G7 Pro 体感，再来开启独立仪表盘。"); return; }
+        if (!phoneSteering && !engine.Busy) { Banner("请先启动转向设备，再来开启独立仪表盘。"); return; }
         changingHost = true;
         pairingError = null;
         var next = new PhoneHost(selectedLan, phoneSteering, () => engine.State, () => engine.Request("center"), Map.Dashboard == Source.Phone);
@@ -117,6 +133,7 @@ internal sealed partial class MainWindow
         {
             if (!LanAdapter.Discover().Contains(selectedLan)) throw new InvalidOperationException("网卡已变化，请刷新后重新选择。");
             await Task.Run(next.StartAsync);
+            next.RaceEnabled = raceEnabled;
             phoneHost = next;
         }
         catch (Exception e)
@@ -141,6 +158,7 @@ internal sealed partial class MainWindow
         changingHost = true;
         var old = phoneHost;
         phoneHost = null;
+        raceEnabled = false;
         try { await old.StopAsync(); }
         finally { changingHost = false; }
     }

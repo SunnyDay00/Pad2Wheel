@@ -48,6 +48,7 @@ namespace G7Pro
         {
             List<string> proof = [];
             TestProviderContract();
+            TestRace();
             TestMotion(proof);
             TestShutdown(proof);
             TestChannels(proof);

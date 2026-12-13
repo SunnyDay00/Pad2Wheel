@@ -22,13 +22,13 @@ internal static class Program
             {
                 try { ServiceAccess.RelaunchElevated("--remove"); return 0; }
                 catch (Exception error)
-                { MessageBox.Show(Engine.Friendly(error), "G7 PRO"); return 1; }
+                { MessageBox.Show(Engine.Friendly(error), "Pad2Wheel"); return 1; }
             }
             using var lockout = new Mutex(false, @"Global\OpenBot.G7ProWheelM1.Control");
             if (!MainWindow.TryTake(lockout))
-            { MessageBox.Show("请先停止正在运行的方向盘程序。", "G7 PRO"); return 1; }
-            try { MessageBox.Show(ServiceAccess.Run("remove"), "G7 PRO"); return 0; }
-            catch (Exception error) { MessageBox.Show(Engine.Friendly(error), "G7 PRO"); return 1; }
+            { MessageBox.Show("请先停止正在运行的方向盘程序。", "Pad2Wheel"); return 1; }
+            try { MessageBox.Show(ServiceAccess.Run("remove"), "Pad2Wheel"); return 0; }
+            catch (Exception error) { MessageBox.Show(Engine.Friendly(error), "Pad2Wheel"); return 1; }
             finally { lockout.ReleaseMutex(); }
         }
 

@@ -43,7 +43,7 @@ internal sealed partial class MainWindow
         Add(canvas, Action("返回通用体感底座  ›", () => Navigate("home")), 1124, 27, 235, 50);
         var rack = Panel(canvas, 25, 101, 1335, 261, true);
         Add(rack, Text("我的设备", 21, strong:true), 24, 20, 295);
-        Add(rack, Text("同一只 G7 的体感与 XInput 接口分开定义。XInput 只支持一只手柄，无法按型号识别。",15,colors.Muted), 190, 27, 900);
+        Add(rack, Text("体感与 XInput 接口分开定义。XInput 只支持一只手柄，无法按型号识别。",15,colors.Muted), 190, 27, 900);
         Button Edit(string label, Action handler, bool primary = false)
         {
             var b = Action(label, handler, primary);

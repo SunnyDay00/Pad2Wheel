@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace G7Pro;
 
@@ -69,7 +68,6 @@ internal sealed class CutPanel : System.Windows.Controls.Decorator
 
 internal sealed class Gauge : FrameworkElement
 {
-    private static readonly BitmapImage Wheel = new(new Uri("pack://application:,,,/Assets/Wheel.png"));
     private readonly Colorset colors;
     private readonly RotateTransform wheelPose = new(0, 304, 304);
     private readonly RotateTransform markerPose = new(0, 304, 304);
@@ -117,7 +115,7 @@ internal sealed class Gauge : FrameworkElement
         dc.DrawGeometry(null, new Pen(colors.Edge, 1), arc);
         dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(85, 0, 0, 0)), null, new Point(304, 510), 216, 19);
         dc.PushTransform(wheelPose);
-        dc.DrawImage(Wheel, new Rect(0, 0, 608, 608));
+        dc.DrawDrawing(WheelArtwork.Drawing);
         dc.Pop();
         dc.PushTransform(markerPose);
         dc.DrawLine(new Pen(colors.Accent, 2.8), PointAt(257, 0), PointAt(284, 0));
