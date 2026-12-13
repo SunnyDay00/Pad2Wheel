@@ -7,16 +7,16 @@ namespace G7Pro;
 
 internal sealed class Colorset(bool light)
 {
-    internal Brush Canvas => Gradient(light ? "#F3F5F7" : "#121923", light ? "#E9EEF2" : "#0C1117");
-    internal Brush Panel => Gradient(light ? "#FFFFFF" : "#1E2833", light ? "#F0F3F6" : "#141C25");
-    internal Brush Recess => Brush(light ? "#E1E8EE" : "#111921");
-    internal Brush Edge => Brush(light ? "#A9B8C5" : "#303D48");
+    internal Brush Canvas => Gradient(light ? "#F3F5F7" : "#101113", light ? "#E9EEF2" : "#101113");
+    internal Brush Panel => Gradient(light ? "#FFFFFF" : "#1C1E21", light ? "#F0F3F6" : "#1C1E21");
+    internal Brush Recess => Brush(light ? "#E1E8EE" : "#131416");
+    internal Brush Edge => Brush(light ? "#A9B8C5" : "#3E4145");
     internal Brush Ink => Brush(light ? "#141A21" : "#E9EFF3");
     internal Brush Muted => Brush(light ? "#455563" : "#A8B3BF");
-    internal Brush Accent => Brush(light ? "#315C00" : "#D7F874");
+    internal Brush Accent => Brush(light ? "#315C00" : "#FF7948");
     internal Brush SelectedInk => Brush(light ? "#FFFFFF" : "#101713");
     internal Brush Ready => Brush(light ? "#16616B" : "#83CCDA");
-    internal Brush Good => Brush(light ? "#12634C" : "#6EE5AA");
+    internal Brush Good => Brush(light ? "#12634C" : "#70DBBF");
     internal Brush Bad => Brush(light ? "#A12623" : "#FF756E");
     internal Brush Warm => Brush(light ? "#824700" : "#FFCE7C");
     internal bool Light => light;
@@ -30,7 +30,7 @@ internal sealed class CutPanel : System.Windows.Controls.Decorator
     internal Brush Fill { get; init; }
     internal Brush Line { get; init; }
     internal Brush Highlight { get; init; }
-    internal double Cut { get; init; } = 15;
+    internal double Cut { get; init; } = 0;
     internal Thickness Inset { get; init; }
 
     protected override Size MeasureOverride(Size size)

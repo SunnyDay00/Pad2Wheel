@@ -48,8 +48,8 @@ internal sealed partial class MainWindow
     private void PairingPanel()
     {
         var cover = new Canvas { Background = new SolidColorBrush(Color.FromArgb(165, 0, 0, 0)) };
-        Add(canvas, cover, 0, 0, 1384, 946);
-        var pairing = Panel(cover, 25, 196, 1335, 428, true);
+        Add(canvas, cover, 0, 0, canvas.Width, canvas.Height);
+        var pairing = Panel(cover, (canvas.Width-1335)/2, (canvas.Height-428)/2, 1335, 428, true);
         Add(pairing, Text(phoneSteering ? Map.Dashboard == Source.Phone ? "手机转向与仪表" : "手机转向" : "手机仪表盘", 23, strong:true), 24, 20, 337);
         dashValue = Text("", 17, colors.Ready, strong: true);
         Add(pairing, dashValue, 374, 24, 500, 36);

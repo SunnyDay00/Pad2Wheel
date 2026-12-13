@@ -45,14 +45,33 @@ internal static partial class Verification
             foreach (bool changed in new[] {false,true})
             {
                 var p = changed ? exchanged : pedals;
-                var map = DeviceMap.Empty.Add(Source.Phone).Assign(Role.Steering,Source.Phone).Register([p,levers])
-                    .Route(Role.Pedals,new Binding(Role.Pedals,p.Identity.Id,changed?"gas":"travel",1),
-                        new Binding(Role.Pedals,p.Identity.Id,changed?"brake":"load",2))
-                    .Route(Role.Auxiliary,new Binding(Role.Auxiliary,levers.Identity.Id,"down",3));
+                // Drive the same draft and pin methods as both desktop editors, from the
+                // actual published Windows assembly. Don't preload the final mapping.
+                var map = DeviceMap.Empty.Add(Source.Phone).Register([p,levers]);
                 new Profiles(scratch).SaveDevices(map);
+                var store = Make("Profiles",scratch);
+                var start = Get(store,"Devices");
+                var editor = Make("RoutingDraft",start);
+                var pins = ((System.Collections.IEnumerable)TypeOf("RoutingDraft")
+                    .GetMethod("Pins",all).Invoke(null,[start])).Cast<object>().ToArray();
+                void Wire(string id,string key,string role,int output)
+                {
+                    var pin=pins.Single(item=>(string)Get(item,"Device")==id && (string)Get(item,"Input")==key);
+                    var next=Call(editor,"Connect",pin,Enum.Parse(TypeOf("Role"),role),output);
+                    Call(editor,"Stage",next);
+                }
+                Wire("","","Steering",0);
+                Wire("","","Dashboard",0);
+                Wire(p.Identity.Id,changed?"gas":"travel","Pedals",1);
+                Require(Get(editor,"Error")!=null,"shipping draft missing second pedal");
+                editor.GetType().GetProperty("Diagram",all).SetValue(editor,true);
+                Wire(p.Identity.Id,changed?"brake":"load","Pedals",2);
+                Wire(levers.Identity.Id,"down","Auxiliary",3);
+                Require(ReferenceEquals(Get(store,"Devices"),start) && Get(editor,"Error")==null,"shipping draft isolation");
+                Call(editor,"Commit",store,false);
                 var loaded = Get(Make("Profiles",scratch),"Devices");
-                Require((bool)Get(loaded,"Valid"),"loaded shipping config");
-                Call(Make("Profiles",scratch),"SaveDevices",loaded);
+                Require((bool)Get(loaded,"Valid") && !(bool)Get(loaded,"UsesPad") && (bool)Get(loaded,"UsesPhone"),
+                    "persisted no-controller shipping config");
                 var binding = Call(loaded,"Bind",Make("PhoneInput"));
                 using var pedal = Start("foot",changed?"replacement":"pedals");
                 using var shifter = Start("shift","levers");
@@ -88,6 +107,6 @@ internal static partial class Verification
         }
         finally { if (Directory.Exists(scratch)) Directory.Delete(scratch,true); }
         Require(Digest().SequenceEqual(hash),"binary changed");
-        Console.WriteLine("PASS: unchanged shipping G7Pro.dll / saved profiles + two processes + held disconnect + swapped hardware contract. SHA256 "+Convert.ToHexString(hash));
+        Console.WriteLine("PASS: unchanged shipping G7Pro.dll / real draft, persisted profiles + two processes + held disconnect + swapped hardware contract. SHA256 "+Convert.ToHexString(hash));
     }
 }

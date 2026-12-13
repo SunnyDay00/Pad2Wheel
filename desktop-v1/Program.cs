@@ -9,6 +9,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         var app = new Application();
+        if (args is ["--pit-preview",var dest]) return Verification.PitPreview(dest);
         if (args is ["--verify", var fullFolder, var forza, var truck]) return Verification.Run(fullFolder, forza, truck);
         if (args is ["--verify", var folder]) return Verification.Run(folder);
         if (args is ["--diagnostics"]) { Diagnostics.SaveFromDialog(); return 0; }

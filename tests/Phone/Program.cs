@@ -51,6 +51,7 @@ namespace G7Pro
             if (args is ["--bridges", var folder]) { TestPorts(); await TestBridges(Path.GetFullPath(folder)); return; }
             TestPorts();
             List<string> proof = [];
+            TestDraft();
             TestChanges();
             TestProviderContract();
             TestRace();

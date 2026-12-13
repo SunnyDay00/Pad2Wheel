@@ -236,9 +236,9 @@ internal static partial class Verification
                 var (header, sidebar, status) = window.VerifyShell;
                 Rect headerBounds = header.TransformToAncestor(viewport).TransformBounds(new Rect(header.RenderSize));
                 Rect sidebarBounds = sidebar.TransformToAncestor(viewport).TransformBounds(new Rect(sidebar.RenderSize));
-                Require(headerBounds == new Rect(0, 0, dip.Width, 54) &&
-                    sidebarBounds == new Rect(0, 54, 216, dip.Height - 54), "标题与导航贴满窗口 " + page + "/" + dpi);
-                Require(bounds.Left >= 216 && bounds.Top >= 54, "工作区与导航和标题无重叠");
+                Require(headerBounds == new Rect(0, 0, dip.Width, 64) &&
+                    sidebarBounds.Width>0 && sidebarBounds.Bottom<=64 && sidebarBounds.Right<=dip.Width, "顶栏导航可见 " + page + "/" + dpi);
+                Require(bounds.Left >= (page is "fh4" or "ets2"?216:0) && bounds.Top >= 64, "工作区与导航和标题无重叠");
                 var statusBounds = status.TransformToAncestor(viewport).TransformBounds(new Rect(status.RenderSize));
                 var statusText = new FormattedText(status.Text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
                     new Typeface(status.FontFamily, status.FontStyle, status.FontWeight, status.FontStretch),
@@ -248,8 +248,8 @@ internal static partial class Verification
                 if (page.StartsWith("home", StringComparison.Ordinal))
                 {
                     var right = canvas.Children.OfType<CutPanel>()
-                        .Where(p => Canvas.GetLeft(p) >= 1047).ToArray();
-                    Require(right.Length == 3, "首页右栏三个面板");
+                        .Where(p => Canvas.GetLeft(p) >= 500).ToArray();
+                    Require(right.Length == 1, "首页右侧方向检查");
                     foreach (var panel in right)
                     {
                         var inner = (Canvas)panel.Child;
@@ -269,7 +269,9 @@ internal static partial class Verification
                     var digits = new FormattedText(angle.Text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
                         new Typeface(angle.FontFamily, angle.FontStyle, angle.FontWeight, angle.FontStretch),
                         angle.FontSize, angle.Foreground, dpi / 96.0);
-                    Require(Canvas.GetLeft(angle) + digits.WidthIncludingTrailingWhitespace < 215, "满舵数字与刻度有间距");
+                    Require(digits.WidthIncludingTrailingWhitespace < angle.ActualWidth, "满舵数字有间距");
+                    Require(Math.Abs(Canvas.GetLeft(gauge)+gauge.ActualWidth/2-stage.ActualWidth/2)<0.1 &&
+                        Math.Abs(Canvas.GetTop(gauge)+gauge.ActualHeight/2-stage.ActualHeight/2)<0.1,"原盘面轴心在面板正中");
                 }
                 var bitmap = new RenderTargetBitmap(width, height, dpi, dpi, PixelFormats.Pbgra32);
                 bitmap.Render(viewport);
