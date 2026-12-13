@@ -11,7 +11,7 @@ internal sealed record Telemetry(string Message, int Stage = 0, bool Running = f
     double OutputRate = 0, string Game = "", string Foreground = "", long FrameAt = 0,
     bool Recenter = false, bool ResumePending = false, uint Buttons = 0,
     bool MotionReady = false, bool PadReady = false, bool Ambiguous = false,
-    double? Preview = null, double OutputMs = -1, string CenterHint = null)
+    double? Preview = null, double OutputMs = -1, string CenterHint = null, int CenterEpoch = 0)
 {
     internal double DisplayAngle => Preview ?? Angle;
 }
@@ -213,7 +213,7 @@ internal sealed class Engine
                 Publish(new Telemetry(session.Message, session.Stage, true, live, fresh, session.Angle,
                     pad.Throttle, pad.Brake, session.IsFresh(now) ? inputHz : 0, live ? outputHz : 0, nextId, name, session.Latest.At,
                     session.Recenter, session.ResumePending, pad.Buttons, session.IsFresh(now), connected && !ambiguous, ambiguous,
-                    session.IsFresh(now) ? session.Preview : null, outputMs, session.CenterGate(fresh, pad)));
+                    session.IsFresh(now) ? session.Preview : null, outputMs, session.CenterGate(fresh, pad), session.CenterEpoch));
                 if (phone != null) phone.WaitForUpdate();
                 else token.WaitHandle.WaitOne(2);
             }
@@ -299,7 +299,8 @@ internal sealed class DriveSession
     internal bool AcceptPhone(PhoneSample sample)
     {
         if (phoneWheel == null || !sample.Valid || sample.At <= Latest.At) return false;
-        if (Latest.At != 0 && Frame.Seconds(sample.At, Latest.At) >= Steering.Timeout) PhoneInterrupted();
+        if (Latest.At != 0 && (phoneWheel.ChangedStream(sample) ||
+            Frame.Seconds(sample.At, Latest.At) >= Steering.Timeout)) PhoneInterrupted();
         Latest = sample.Frame;
         phoneWheel.Update(sample);
         return true;
@@ -307,7 +308,7 @@ internal sealed class DriveSession
     internal void PhoneInterrupted()
     {
         Latest = default;
-        Lost("手机数据中断，已回中。恢复后需手动回中。");
+        Lost("手机数据中断，输出已归零。恢复后需手动回中。");
     }
     private readonly List<Frame> still = [];
     private readonly List<Frame> turn = [];

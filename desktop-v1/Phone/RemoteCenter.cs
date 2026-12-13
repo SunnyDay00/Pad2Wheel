@@ -4,12 +4,13 @@ namespace G7Pro;
 
 // A manual press belongs to one authenticated socket and expires even if the control
 // worker stalls. Never infer successful centering from Stage == 4 (it may already be 4).
-internal sealed class RemoteCenter(long id, long pressedAt, CancellationToken connection)
+internal sealed class RemoteCenter(long id, long pressedAt, CancellationToken connection, int? issuedEpoch = null)
 {
     internal long Id => id;
     private volatile string state = "queued";
     internal string State => state;
-    private int? epoch;
+    // Bind at receipt, not the first control tick after a possible interruption.
+    private int? epoch = issuedEpoch;
     private double? origin;
     private readonly object sync = new();
 

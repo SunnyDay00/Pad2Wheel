@@ -284,9 +284,9 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
                         if (raw <= lastId) continue;
                         lastId = (long)raw;
                         if (blocked) continue;
-                        var next = new RemoteCenter(lastId, now, token.Token);
-                        Interlocked.Exchange(ref press, next)?.Cancel();
                         var view = snapshot();
+                        var next = new RemoteCenter(lastId, now, token.Token, view.CenterEpoch);
+                        Interlocked.Exchange(ref press, next)?.Cancel();
                         if (lastCenter != 0 && Frame.Seconds(now, lastCenter) < .4) next.Cancel("cooldown");
                         else if (!view.Running) next.Cancel("stopped");
                         else if (!view.Fresh || steering && (view.FrameAt < feedback.Gate || Input.Diagnostic == null)) next.Cancel("input");
@@ -299,7 +299,7 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
                     }
                     if (!steering || packet.Length != 11 || packet[1] != Math.Truncate(packet[1])) { cause = 4107; break; }
                     var frame = new PhoneSample((long)packet[1], packet[2], packet[3],
-                        new(packet[4], packet[5], packet[6]), new(packet[7], packet[8], packet[9]), now, packet[10]);
+                        new(packet[4], packet[5], packet[6]), new(packet[7], packet[8], packet[9]), now, packet[10], pairedAt);
                     if (!double.IsFinite(frame.DispatchMs) || frame.DispatchMs is < -1 or >= 250) { cause = 4103; break; }
                     if (!frame.Valid || frame.Sequence <= lastSeq || frame.Time <= lastTime) { cause = 4104; break; }
                     if (lastSeq > 0)

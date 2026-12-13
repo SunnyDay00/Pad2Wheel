@@ -42,9 +42,14 @@ internal sealed partial class MainWindow
     {
         bool preview = s.Preview.HasValue;
         double degrees = s.DisplayAngle;
-        if (gauge.Angle != degrees) gauge.Angle = degrees;
-        Set(angleCaption, preview ? "预览 · 未回中，不输出" : "当前角度");
         bool visible = preview || s.Stage == 4 && (s.Fresh || s.MotionReady);
+        bool unavailable = phoneSteering && s.Running && !visible;
+        // A missing pose is not a zero-degree reading. Dim the last drawing and
+        // blank its numeric value instead of snapping the wheel to straight ahead.
+        if (!unavailable && gauge.Angle != degrees) gauge.Angle = degrees;
+        double opacity = unavailable ? 0.35 : 1;
+        if (gauge.Opacity != opacity) gauge.Opacity = opacity;
+        Set(angleCaption, unavailable ? "角度不可用 · 不输出" : preview ? "预览 · 未回中，不输出" : "当前角度");
         Set(angle, visible ? degrees.ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture) + "°" : "—");
     }
 

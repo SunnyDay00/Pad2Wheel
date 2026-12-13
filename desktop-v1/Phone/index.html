@@ -189,7 +189,7 @@ let syncSince=0,awaitingProbe=false;
 function pauseDisplay(){
   if(syncSince)return;
   syncSince=performance.now()||1;
-  pending=0;notice='';poseAngle=null;updateLevel();
+  pending=0;notice=''; // Keep the dial orientation, but blank unavailable values.
   $('center').disabled=true;$('center').textContent='回中';
   $('angle').textContent='—';$('stats').textContent='— Hz · — ms';
   updatePedal('gas',0,false);updatePedal('brake',0,false);updateInstruments(null);
@@ -283,12 +283,12 @@ $('connect').onclick=async()=>{
     let status=m.live?'输出中':m.ready?'已就绪 · 等待游戏或松开扳机':m.running===false?'请点电脑左下角「启动」':!m.fresh?'等待转向及手柄':m.stage===3?'摆正停稳 · 松开扳机再回中':'请在电脑上完成校准';
     if(preview)status='预览 · 未回中，不输出';
     if(m.stage===3 && notices[m.centerHint])status=(preview?'预览 · ':'')+notices[m.centerHint];
-    if(m.stage===3 && m.fresh && m.centerHint==='ready')status='未回中 · 摆正后点回中';
+    if(m.stage===3 && m.fresh && m.centerHint==='ready')status=steering && !preview?'基准失效 · 摆正后点回中':'未回中 · 摆正后点回中';
     centerFeedback(m,status);
     updatePedal('gas',m.gas,m.fresh);updatePedal('brake',m.brake,m.fresh);
     updateInstruments(m.race,pose);
     $('stats').textContent=m.hz+' Hz  ·  往返 '+(m.ping<0?'—':m.ping)+' ms';
-    poseAngle=pose;updateLevel();
+    if(pose!=null){poseAngle=pose;updateLevel()}
   }
 };
 document.addEventListener('visibilitychange',()=>{if(document.hidden && ws)reset('页面已切到后台，请重新连接并回中。',4201)});

@@ -85,7 +85,7 @@ internal sealed record LanAdapter(string Name, IPAddress Address, int Prefix)
     }
 }
 
-internal readonly record struct PhoneSample(long Sequence, double Time, double Angle, Vec Gyro, Vec Gravity, long At, double DispatchMs = -1)
+internal readonly record struct PhoneSample(long Sequence, double Time, double Angle, Vec Gyro, Vec Gravity, long At, double DispatchMs = -1, long StreamId = 0)
 {
     internal Frame Frame => new(At, Gyro, Gravity);
     internal bool Valid => Sequence > 0 && double.IsFinite(Time) && Time >= 0 &&
@@ -98,7 +98,12 @@ internal sealed class PhoneWheel
     private Vec zero;
     private double lastAngle, corrected, lastTime;
     private double? previewOrigin;
-    internal double Preview => Centered ? corrected : sample.Angle - (previewOrigin ?? sample.Angle);
+    // The continuous browser angle belongs to one authenticated stream. Revoking
+    // output must not redefine the preview origin at the first recovered sample.
+    private bool hasReference, referenceLost;
+    internal double? Preview => hasReference ? corrected :
+        previewOrigin is double origin ? sample.Angle - origin : null;
+    internal bool ChangedStream(PhoneSample next) => sample.At != 0 && sample.StreamId != next.StreamId;
     private long stillSince;
     private PhoneSample sample;
     internal bool Centered { get; private set; }
@@ -106,7 +111,7 @@ internal sealed class PhoneWheel
 
     internal void Invalidate()
     {
-        previewOrigin = null;
+        // Keep estimator history for display only. Angle and MaySend stay gated.
         Centered = false;
         stillSince = 0;
     }
@@ -121,13 +126,24 @@ internal sealed class PhoneWheel
         lastAngle = sample.Angle;
         lastTime = sample.Time;
         corrected = 0;
-        Centered = true;
+        hasReference = Centered = true;
+        referenceLost = false;
+        previewOrigin = null;
         return true;
     }
 
     internal void Update(PhoneSample next)
     {
-        previewOrigin ??= next.Angle;
+        if (ChangedStream(next))
+        {
+            // A page reload/reconnect restarts integration. Do not splice those
+            // coordinates to the old stream or pretend the new pose is straight.
+            Invalidate();
+            hasReference = false;
+            referenceLost = true;
+            previewOrigin = null;
+        }
+        if (!hasReference && !referenceLost) previewOrigin ??= next.Angle;
         sample = next;
         var plane = new Vec(next.Gravity.X, next.Gravity.Y, 0);
         bool reliable = plane.Length > 5.5 && next.Gravity.Length is >= 8.4 and <= 11.3;
@@ -136,7 +152,7 @@ internal sealed class PhoneWheel
             if (stillSince == 0) stillSince = next.At;
         }
         else stillSince = 0;
-        if (!Centered) return;
+        if (!hasReference) return;
         double dt = (next.Time - lastTime) / 1000;
         double predicted = corrected + next.Angle - lastAngle;
         if (reliable)

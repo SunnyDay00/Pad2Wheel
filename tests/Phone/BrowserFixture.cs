@@ -37,7 +37,7 @@ internal static partial class Verification
                 mailbox.Process(drive, now, fresh, pad);
                 Volatile.Write(ref snapshot, new Telemetry("fixture", drive.Stage, true,
                     drive.MaySend(fresh, pad), fresh, drive.Angle, FrameAt: drive.Latest.At, Preview: drive.Preview,
-                    CenterHint: drive.CenterGate(fresh, pad)));
+                    CenterHint: drive.CenterGate(fresh, pad), CenterEpoch: drive.CenterEpoch));
                 await Task.Delay(2);
             }
         }

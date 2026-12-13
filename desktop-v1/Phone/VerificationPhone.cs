@@ -91,6 +91,52 @@ internal static partial class Verification
         for (int t = 601580; t <= 1201580; t += 20) Tick(t);
         Require(newPress.State == "accepted" && test.MaySend(true, default), "保持静止且帧正常不会失效");
         proof.Add("手机回中：触碰扰动、运动拒绝、按键、超时、断线取消和模拟 10 分钟静置通过。");
+        // Manual center can differ from both the page origin and the uncorrected
+        // gyro angle. A feedback pause must preserve the corrected preview only.
+        var heldPose = new DriveSession(true);
+        void Pose(int ms, double degrees, double bias = 0, long stream = 1)
+        {
+            var frame = Sample(ms, 137 + degrees + bias, degrees) with { StreamId = stream };
+            Require(heldPose.AcceptPhone(frame), "record held pose");
+            Require(heldPose.UpdateInput(At(ms), true, false, default), "held pose is fresh");
+        }
+        Pose(0, -15);
+        for (int t = 20; t <= 420; t += 20) Pose(t, 0);
+        Require(heldPose.Center(true, default), "manual zero differs from initial pose");
+        for (int t = 440; t <= 300440; t += 20) Pose(t, 30, 5);
+        Require(Math.Abs(heldPose.Angle - 30) < .001 && heldPose.MaySend(true, default), "five minutes at corrected +30 degrees");
+        var delayedPress = new RemoteCenter(101, At(300440), CancellationToken.None, heldPose.CenterEpoch);
+        heldPose.PhoneInterrupted();
+        Require(heldPose.Preview == null && heldPose.Angle == 0 && !heldPose.MaySend(true, default), "interrupt immediately disarms");
+        Pose(300865, 30, 5);
+        delayedPress.Process(heldPose, At(300865), true, default);
+        Require(delayedPress.State == "cancelled", "old press cannot cross the interruption before its first control tick");
+        void CheckPreview(double expected)
+        {
+            Require(heldPose.Preview is double angle && Math.Abs(angle - expected) < .001 &&
+                heldPose.Stage == 3 && heldPose.Angle == 0 && !heldPose.MaySend(true, default), "preview reference only, never rearms");
+        }
+        CheckPreview(30);
+        int stepAt = 300865;
+        for (int n = 1; n <= 90; n++) Pose(stepAt += 20, 30 + 4 * n, 5);
+        CheckPreview(390);
+        heldPose.PhoneInterrupted();
+        Pose(stepAt += 425, 390, 5);
+        CheckPreview(390);
+        for (int n = 1; n <= 90; n++) Pose(stepAt += 20, 390 - 4 * n, 5);
+        CheckPreview(30);
+        // A new transport starts its own cumulative counter. No valid reference
+        // survives, even if the first new reading happens to be the old +30 pose.
+        for (int n = 0; n < 22; n++) Pose(stepAt += 20, 30, -167, 2);
+        Require(heldPose.Preview == null && !heldPose.MaySend(true, default), "new stream has no implicit center");
+        for (int n = 0; n < 22; n++) Pose(stepAt += 20, 0, -167, 2);
+        Require(heldPose.Center(true, default) && heldPose.MaySend(true, default), "explicit center on new stream");
+        Pose(stepAt += 20, 30, -167, 2);
+        Require(Math.Abs(heldPose.Angle - 30) < .001, "new zero uses only the explicitly centered stream");
+        Pose(stepAt += 20, 30, -167, 3);
+        Require(heldPose.Stage == 3 && heldPose.Preview == null && !heldPose.MaySend(true, default),
+            "unexpected stream change cannot inherit steering permission");
+        proof.Add("偏角：模拟保持 30° 五分钟，反馈中断、多圈往返、旧回中取消、重连后无隐式零点通过。");
         var quick = new DriveSession(true);
         quick.AcceptPhone(Sample(0, 137));
         int k = 0;

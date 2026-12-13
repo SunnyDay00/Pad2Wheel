@@ -85,6 +85,8 @@ const path=require('node:path');
    for(let n=1;n<=3;n++){
      await p.setViewportSize(n===2?{width:390,height:844}:{width:844,height:390});
      await connect();
+     assert.equal(await p.textContent('#angle'),'—','a newly integrated stream has no shared zero');
+     assert.match(await p.textContent('#msg'),/基准失效/);
      assert.equal(await p.isChecked('#upright'),false);
      if(n===2 && process.env.COCKPIT_SHOTS)await p.screenshot({path:process.env.COCKPIT_SHOTS+'/level-portrait.png'});
      await center(); await wait('已回中');
@@ -96,6 +98,16 @@ const path=require('node:path');
    await p.waitForTimeout(duration*1000);
    assert(await p.isVisible('#cockpit'),'foreground flat stationary session remains connected');
    assert.equal(await p.textContent('#msg'),'输出中');
+   // Hold a known +30° physical pose through a status interruption. The pre-fix
+   // build discarded the display origin and misreported the first recovered sample as 0°.
+   await p.evaluate(()=>{window.flat=false;window.degrees=30;window.spin=-120});
+   await p.waitForTimeout(250);
+   await p.evaluate(()=>{window.spin=0});
+   await p.waitForFunction(()=>document.querySelector('#angle').textContent==='30.0°');
+   const held=Number(process.env.HOLD_SECONDS || 1);
+   await p.waitForTimeout(held*1000);
+   assert.equal(await p.textContent('#angle'),'30.0°');
+   assert.equal(await p.textContent('#msg'),'输出中');
    await p.evaluate(()=>{window.delayDownlink=425});
    await wait('同步暂停');
    assert(await p.isDisabled('#center'));
@@ -103,6 +115,12 @@ const path=require('node:path');
    await wait('摆正后点回中');
    assert(await p.isVisible('#cockpit'));
    assert.match(await p.textContent('#msg'),/未回中/);
+   assert.equal(await p.textContent('#angle'),'30.0°','held +30° must remain +30° in preview, not become a new zero');
+   await p.evaluate(()=>{window.degrees=0;window.spin=120});
+   await p.waitForTimeout(250);
+   await p.evaluate(()=>{window.spin=0});
+   await p.waitForFunction(()=>document.querySelector('#angle').textContent==='0.0°');
+   await wait('摆正后点回中');
    await center();await wait('已回中');await wait('输出中');
    await p.evaluate(()=>{window.sampling=false});
    await p.waitForSelector('#join');
@@ -114,7 +132,7 @@ const path=require('node:path');
    assert.equal(await p.isChecked('#upright'),false);
    assert.deepEqual(errors,[]);
    console.log('PASS: HTTPS/WSS + real DriveSession, release guard, signed pose, upright preference, 3 reconnects, '+
-     duration+'s flat stationary, 425ms status hold + manual center, sensor stall + manual recovery');
+     duration+'s flat stationary, '+held+'s held +30°, 425ms pause keeps reference, manual center, sensor stall + manual recovery');
  }finally{
    app.stdin.end('quit\n');lines.close();await b.close();await exit;
  }

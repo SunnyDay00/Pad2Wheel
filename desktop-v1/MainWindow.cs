@@ -935,14 +935,15 @@ internal sealed partial class MainWindow : Window
         else if (phoneSteering && !s.Running && s.Message is "体感服务未启动。" or "体感服务已停止。")
             note = phoneHost?.Connected == true ? "手机已连接。请启动，再将手机摆正停稳并回中。" : "先扫码连接手机，再启动、摆正、回中。";
         if (s.Recenter && s.Fresh)
-            note = (phoneSteering ? "当前仅预览，不会输出。请摆正手机、静止半秒，松开按键和扳机。" : note) +
+            note = (phoneSteering ? (s.Preview.HasValue ? "当前仅预览，不会输出。" : "原基准已失效，不会输出。") +
+                "请摆正手机、静止半秒，松开按键和扳机。" : note) +
                 $"\n点「一键回中」或按 Ctrl + Alt + {store.Settings.Hotkey}。";
         else if (s.Running && s.Fresh && s.Stage == 4 && !s.Live && !s.ResumePending && s.Game.Length == 0)
             note = (note == "体感已恢复，方向盘已就绪。" ? "体感已恢复。" : "") +
                 "当前没有白名单游戏在前台。切回游戏，松开扳机即可续用。";
         Set(liveNote, note == "体感服务未启动。" ? "" : note, s.Recenter || s.ResumePending ? colors.Warm : colors.Muted);
         long now = Stopwatch.GetTimestamp();
-        if (now != lastVisualTick && s.Running)
+        if (now != lastVisualTick && s.Running && (!phoneSteering || s.Stage == 4 || s.Preview.HasValue))
         {
             trace.Add(s.DisplayAngle, s.Fresh && s.FrameAt != drawnFrame ? 0.75 : 0);
             lastVisualTick = now;
