@@ -111,9 +111,12 @@ internal sealed class PhoneWheel
         stillSince = 0;
     }
 
+    internal double RawAngle => sample.Angle;
+    internal bool Stable => stillSince != 0 && Frame.Seconds(sample.At, stillSince) >= .30;
+    internal bool Mounted => new Vec(sample.Gravity.X, sample.Gravity.Y, 0).Length > 5.5;
     internal bool Center()
     {
-        if (stillSince == 0 || Frame.Seconds(sample.At, stillSince) < .30) return false;
+        if (!Stable) return false;
         zero = new Vec(sample.Gravity.X, sample.Gravity.Y, 0).Unit;
         lastAngle = sample.Angle;
         lastTime = sample.Time;
@@ -161,7 +164,6 @@ internal sealed class PhoneInput : IMotionSource
         get { lock (sync) return (sampleInterval, arrivalInterval, skipped); }
     }
     private bool interrupted;
-    private bool center;
     internal PhoneSample Current { get; private set; }
     public string Name => "手机陀螺仪";
     public void Open(CancellationToken token)
@@ -193,7 +195,7 @@ internal sealed class PhoneInput : IMotionSource
     internal void WaitForUpdate()
     {
         lock (sync)
-            if (!interrupted && !center && !pending.HasValue) Monitor.Wait(sync, 2);
+            if (!interrupted && !pending.HasValue) Monitor.Wait(sync, 2);
     }
     private void Clear(bool notify)
     {
@@ -201,12 +203,9 @@ internal sealed class PhoneInput : IMotionSource
         pending = diagnostic = null;
         skipped = 0;
         sampleInterval = arrivalInterval = 0;
-        center = false;
         Monitor.Pulse(sync);
     }
     internal void Interrupt() { lock (sync) Clear(true); }
-    internal void RequestCenter() { lock (sync) { center = true; Monitor.Pulse(sync); } }
-    internal bool TakeCenter() { lock (sync) { bool pressed = center; center = false; return pressed; } }
 
     public bool Drain(Action<Frame> consume)
     {

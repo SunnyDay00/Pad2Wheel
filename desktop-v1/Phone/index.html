@@ -29,6 +29,8 @@ background:repeating-linear-gradient(115deg,transparent 0 3px,#344049 3px 4px)}
 header,footer{position:absolute;left:max(4vw,env(safe-area-inset-left));right:max(4vw,env(safe-area-inset-right));display:flex;align-items:center;justify-content:space-between;gap:10px}
 header{top:max(5vh,env(safe-area-inset-top));font-size:clamp(14px,2.2vw,24px)}
 #link{font:bold clamp(11px,1.5vw,16px) Arial,sans-serif;letter-spacing:.09em;color:var(--acid)}
+#level{font-weight:600;font-size:clamp(12px,1.7vw,16px);display:flex;align-items:center;gap:6px;min-height:40px;margin:-10px 0;cursor:pointer;touch-action:manipulation}
+#upright{accent-color:var(--acid);width:18px;height:18px;margin:0}
 #link:before{content:"";display:inline-block;width:.56em;height:.56em;background:currentColor;border-radius:50%;box-shadow:0 0 10px #cef96170;margin-right:.62em;vertical-align:.08em}
 footer{bottom:max(5vh,env(safe-area-inset-bottom));font-size:clamp(11px,1.5vw,16px);color:var(--mute)}
 #stats{font-variant-numeric:tabular-nums;white-space:nowrap}#feed{text-align:right;max-width:29vw}
@@ -78,7 +80,7 @@ margin-top:calc(2.2 * var(--u));border-radius:calc(2.2 * var(--u));z-index:1}
 <input id="pin" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="电脑上的配对码"><button id="connect">连接电脑</button>
 <details id="compat"><summary>转轴兼容设置</summary><label><input id="legacyAxis" type="checkbox">仅旧浏览器：以 α 代替 γ 作为屏幕转轴</label></details></section>
 <section id="cockpit" hidden>
-<header><span class="logo">PAD<b>2</b>WHEEL</span><span id="link">LINKED</span></header>
+<header><span class="logo">PAD<b>2</b>WHEEL</span><span id="link">LINKED</span><label id="level" hidden><input id="upright" type="checkbox" checked>保持仪表水平</label></header>
 <div id="pedals">
 <div class="pedal"><label>刹车 · BRK</label><output id="brakeValue">—</output><div class="track"><i id="brakeBar"></i></div></div>
 <div class="pedal"><label>油门 · THR</label><output id="gasValue">—</output><div class="track"><i id="gasBar"></i></div></div>
@@ -95,7 +97,7 @@ margin-top:calc(2.2 * var(--u));border-radius:calc(2.2 * var(--u));z-index:1}
 <div id="rpm">— RPM</div><div id="drive" hidden><span id="speed">—</span><span id="gear">—</span></div>
 <div id="speedLabel" class="caption" hidden>KM/H  ·  GEAR</div>
 <div id="angleLabel" class="caption">STEERING</div><div id="angle">—</div>
-<div id="msg">正在同步</div><button id="center" disabled>回中</button><div id="power"></div>
+<div id="msg" role="status">正在同步</div><button id="center" disabled>回中</button><div id="power"></div>
 </section>
 <footer><span id="stats">— Hz · — ms</span><span id="feed">暂无游戏数据</span></footer>
 </section>
@@ -106,9 +108,21 @@ const needsMotion=true;
 if(!needsMotion)$('guide').textContent='独立仪表盘 · 无需开启运动权限。';
 $('compat').hidden=!needsMotion;
 let legacyAxis=false;
+const levelKey='pad2wheel.keepLevel';
+let poseAngle=null;
+$('upright').checked=true;
+try{$('upright').checked=localStorage.getItem(levelKey)!=='off'}catch{}
+function updateLevel(){
+  $('dial').style.transform=steering && $('upright').checked && poseAngle!=null?'rotate('+(-poseAngle)+'deg)':'';
+}
+$('upright').onchange=()=>{
+  try{localStorage.setItem(levelKey,$('upright').checked?'on':'off')}catch{}
+  updateLevel();
+};
 let token=location.hash.slice(1), ws=null, active=false, steering=false, dashboard=true, echo=0, last=0, seq=0, angle=0, rate=0, wake=null, timer=0, lastMotion=0, lastStatus=0;
 if(token){history.replaceState(null,'',location.pathname);$('pin').hidden=true}
 function reset(reason){
+  resetPress();poseAngle=null;
   active=false; echo=0; last=0; seq=0; angle=0; lastMotion=0; clearInterval(timer);
   window.removeEventListener('devicemotion',measure);
   if(ws){const old=ws;ws=null;old.close()}
@@ -122,8 +136,8 @@ async function keepAwake(){
   }catch{$('power').textContent='请手动保持亮屏'}
 }
 function send(a){
-  if(!active || !echo || !ws || ws.readyState!==1 || ws.bufferedAmount>256)return;
-  ws.send(JSON.stringify(a))
+  if(!active || !echo || !ws || ws.readyState!==1 || ws.bufferedAmount>256)return false;
+  ws.send(JSON.stringify(a));return true
 }
 function measure(e){
   const r=e.rotationRate,g=e.accelerationIncludingGravity;
@@ -166,7 +180,38 @@ function clearInstruments(){
   updateInstruments(null);updatePedal('gas',0,false);updatePedal('brake',0,false);
   $('stats').textContent='— Hz · — ms';$('power').textContent='';
 }
-$('center').onclick=()=>send([echo,1]);
+const notices={accepted:'已回中',queued:'已收到 · 保持静止',cancelled:'状态变化 · 请重新回中',
+  cooldown:'点击过快 · 稍后再试',expired:'未停稳 · 请重新回中',input:'等待转向及手柄',
+  stopped:'请先在电脑启动',release:'请松开扳机和按键',mount:'请将屏幕朝向自己',moving:'请摆正停稳后回中',
+  calibrate:'请先在电脑完成校准',busy:'未发送 · 网络忙，请重试',timeout:'未收到确认 · 请核对电脑'};
+let centerSeq=0, pending=0, sentAt=0, notice='', showUntil=0;
+function resetPress(){
+  centerSeq=pending=sentAt=showUntil=0;notice='';$('center').textContent='回中';
+}
+function notifyPress(code){
+  notice=code;showUntil=performance.now()+1300;
+  $('msg').textContent=notices[code]||'请重新回中';
+}
+$('center').onclick=()=>{
+  if(pending || $('center').disabled || !dashboard)return;
+  const id=++centerSeq;
+  if(!send([echo,1,id])){notifyPress('busy');return}
+  pending=id;sentAt=performance.now();notice='';
+  $('center').disabled=true;$('center').textContent='确认中';$('msg').textContent='已发送 · 请停稳';
+};
+function centerFeedback(m,normal){
+  const now=performance.now();
+  if(pending && m.centerId===pending && m.centerState && m.centerState!=='queued' && (m.centerState!=='accepted' || m.ready)){
+    pending=0;notifyPress(m.centerState);
+  }
+  if(pending && now-sentAt>=1200){pending=0;notifyPress('timeout')}
+  if(notice==='accepted' && (!m.fresh || m.stage!==4))notice='';
+  const queued=pending && m.centerId===pending && m.centerState==='queued';
+  $('msg').textContent=pending?(queued?notices.queued:'已发送 · 请停稳'):
+    notice && now<showUntil?notices[notice]:normal;
+  $('center').textContent=pending?'确认中':'回中';
+  $('center').disabled=!!pending || !m.fresh || m.stage<3 || m.running===false;
+}
 $('connect').onclick=async()=>{
   const credential=token || $('pin').value.trim();
   if(!credential){$('guide').textContent='请输入电脑显示的 8 位配对码。';return}
@@ -187,6 +232,8 @@ $('connect').onclick=async()=>{
     const m=JSON.parse(e.data);
     if(m.key){
       clearTimeout(limit);token=m.key;steering=m.steering;dashboard=m.dashboard;
+      resetPress();poseAngle=null;
+      $('level').hidden=!(dashboard && steering);$('link').hidden=dashboard && steering;
       $('center').disabled=true;
       for(const id of ['angle','angleLabel','pedals','rpm','stats','feed','center'])$(id).hidden=!dashboard;
       $('cockpit').hidden=false;clearInstruments();
@@ -197,7 +244,7 @@ $('connect').onclick=async()=>{
       if(steering)window.addEventListener('devicemotion',measure);
       timer=setInterval(()=>{
         if(performance.now()-lastStatus>=250){reset('电脑数据超时，请重新连接。');return}
-        if(steering && performance.now()-lastMotion>2000){reset('未收到六轴数据，请检查传感器授权、HTTPS 证书及设备支持。');return}
+        if(steering && performance.now()-lastMotion>2000){reset(last?'传感器已停发，请保持亮屏并重新连接、回中。':'未收到六轴数据，请检查传感器授权、HTTPS 证书及设备支持。');return}
         if(!steering || !last)send([echo,0]);
       },100);return
     }
@@ -206,13 +253,15 @@ $('connect').onclick=async()=>{
     const preview=!m.ready && Number.isFinite(m.preview);
     const pose=m.ready?m.angle:preview?m.preview:null;
     $('angle').textContent=pose==null?'—':pose.toFixed(1)+'°';
-    $('msg').textContent=m.live?'输出中':m.ready?'已就绪 · 等待游戏或松开扳机':m.running===false?'请点电脑左下角「启动」':!m.fresh?'等待转向及手柄':m.stage===3?'摆正停稳 · 松开扳机再回中':'请在电脑上完成校准';
-    if(preview)$('msg').textContent='预览 · 未回中，不输出';
+    let status=m.live?'输出中':m.ready?'已就绪 · 等待游戏或松开扳机':m.running===false?'请点电脑左下角「启动」':!m.fresh?'等待转向及手柄':m.stage===3?'摆正停稳 · 松开扳机再回中':'请在电脑上完成校准';
+    if(preview)status='预览 · 未回中，不输出';
+    if(m.stage===3 && notices[m.centerHint])status=(preview?'预览 · ':'')+notices[m.centerHint];
+    if(m.stage===3 && m.fresh && m.centerHint==='ready')status='未回中 · 摆正后点回中';
+    centerFeedback(m,status);
     updatePedal('gas',m.gas,m.fresh);updatePedal('brake',m.brake,m.fresh);
     updateInstruments(m.race,pose);
     $('stats').textContent=m.hz+' Hz  ·  往返 '+(m.ping<0?'—':m.ping)+' ms';
-    $('center').disabled=!m.fresh || m.stage<3;
-    $('dial').style.transform=steering && pose!=null?'rotate('+(-pose)+'deg)':''
+    poseAngle=pose;updateLevel();
   }
 };
 document.addEventListener('visibilitychange',()=>{if(document.hidden && ws)reset('页面已切到后台，请重新连接并回中。')});

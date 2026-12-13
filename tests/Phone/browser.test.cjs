@@ -60,7 +60,23 @@ async function simulate(steering,dashboard=true,legacy=false) {
   message(frame);
   assert.equal(fields.angle.textContent,'45.0°'); assert.match(fields.stats.textContent,/14 ms/);
   assert.equal(awake,true); assert.equal(fields.center.disabled,false);
-  fields.center.onclick(); assert.deepEqual(JSON.parse(packets.pop()),[700,1]);
+  assert.equal(fields.level.hidden,!steering);
+  if(steering){
+    fields.upright.checked=false;fields.upright.onchange();assert.equal(fields.dial.style.transform,'');
+    message({...frame,angle:-45});assert.equal(fields.angle.textContent,'-45.0°');assert.match(fields.rpm.textContent,/左转/);
+    fields.upright.checked=true;fields.upright.onchange();assert.equal(fields.dial.style.transform,'rotate(45deg)');
+    message(frame);
+  }
+  sock.bufferedAmount=500;
+  fields.center.onclick();assert.match(fields.msg.textContent,/未发送/);assert.equal(fields.center.disabled,false);
+  sock.bufferedAmount=0;
+  fields.center.onclick(); assert.deepEqual(JSON.parse(packets.pop()),[700,1,2]);
+  assert.equal(fields.center.disabled,true);
+  message({...frame,centerId:1,centerState:'accepted'});assert.equal(fields.center.disabled,true);
+  message({...frame,centerId:2,centerState:'queued'});assert.match(fields.msg.textContent,/已收到/);
+  message({...frame,centerId:2,centerState:'release'});assert.match(fields.msg.textContent,/请松开/);
+  fields.center.onclick();assert.deepEqual(JSON.parse(packets.pop()),[700,1,3]);
+  message({...frame,centerId:3,centerState:'accepted'});assert.equal(fields.msg.textContent,'已回中');
   if(steering) {
     assert.equal(fields.dial.style.transform,'rotate(-45deg)');
     assert.equal(requested,1);

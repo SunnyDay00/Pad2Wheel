@@ -7,7 +7,7 @@ const { chromium }=require('playwright'),assert=require('node:assert/strict'),fs
  const pageErrors=[]; p.on('pageerror',e=>pageErrors.push(e.message));
  await p.route('https://127.0.0.1:38671/',r=>r.fulfill({contentType:'text/html',body:fs.readFileSync(__dirname+'/../../desktop-v1/Phone/index.html','utf8')}));
  await p.addInitScript(()=>{
-   window.WebSocket=class{constructor(){window.sock=this;this.readyState=1;this.bufferedAmount=0;setTimeout(()=>this.onopen(),0)}send(s){if (s==='placeholder')this.onmessage({data:JSON.stringify({steering:false,dashboard:true,key:'ui'})});else if(JSON.parse(s)[1]===1)window.didCenter=true}close(){}};
+   window.WebSocket=class{constructor(){window.sock=this;this.readyState=1;this.bufferedAmount=0;setTimeout(()=>this.onopen(),0)}send(s){if (s==='placeholder')this.onmessage({data:JSON.stringify({steering:false,dashboard:true,key:'ui'})});else if(JSON.parse(s)[1]===1){window.didCenter=true;input.centerId=JSON.parse(s)[2];input.centerState='accepted'}}close(){}};
    window.input={echo:1234,angle:-27.5,gas:198,brake:12,hz:59.9,ping:4,ready:true,live:true,running:true,stage:4,fresh:true,race:{state:'live',kmh:184,gear:5,rpm:6870,limit:8050}};
    window.paint=()=>sock.onmessage({data:JSON.stringify(input)});
    setInterval(()=>{if(window.sock?.onmessage)paint()},50);

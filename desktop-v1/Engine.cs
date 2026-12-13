@@ -11,7 +11,7 @@ internal sealed record Telemetry(string Message, int Stage = 0, bool Running = f
     double OutputRate = 0, string Game = "", string Foreground = "", long FrameAt = 0,
     bool Recenter = false, bool ResumePending = false, uint Buttons = 0,
     bool MotionReady = false, bool PadReady = false, bool Ambiguous = false,
-    double? Preview = null, double OutputMs = -1)
+    double? Preview = null, double OutputMs = -1, string CenterHint = null)
 {
     internal double DisplayAngle => Preview ?? Angle;
 }
@@ -36,9 +36,17 @@ internal sealed class Engine
     internal void SetRouting(Routing rules) => Volatile.Write(ref routing, rules);
     internal void Request(string command) { if (Busy) requests.Enqueue(command); }
 
+    private readonly CenterMailbox remote = new();
+    internal void RequestCenter(RemoteCenter press)
+    {
+        if (!Busy) { press.Cancel("stopped"); return; }
+        remote.Submit(press);
+    }
+
     internal void Start(bool wireless, ChannelSetup setup = null)
     {
         if (Busy) return;
+        remote.Cancel();
         while (requests.TryDequeue(out _)) { }
         cancellation?.Dispose();
         cancellation = new CancellationTokenSource();
@@ -147,13 +155,14 @@ internal sealed class Engine
                     Diagnostics.Write($"input ready={fresh} motionAgeMs={age:F0} pad={connected} ambiguous={ambiguous} stage={session.Stage}");
                     wasFresh = fresh;
                 }
-                if (phone?.TakeCenter() == true) session.Center(fresh, pad);
                 while (requests.TryDequeue(out string request))
                 {
+                    remote.Cancel();
                     if (request == "calibrate") session.StartCalibration(now, fresh);
                     else if (request == "cancel") session.CancelCalibration();
                     else if (request == "center") session.Center(fresh, pad);
                 }
+                remote.Process(session, now, fresh, pad);
                 session.CheckCalibration(now);
 
                 string name = foreground.Current();
@@ -204,7 +213,7 @@ internal sealed class Engine
                 Publish(new Telemetry(session.Message, session.Stage, true, live, fresh, session.Angle,
                     pad.Throttle, pad.Brake, session.IsFresh(now) ? inputHz : 0, live ? outputHz : 0, nextId, name, session.Latest.At,
                     session.Recenter, session.ResumePending, pad.Buttons, session.IsFresh(now), connected && !ambiguous, ambiguous,
-                    session.IsFresh(now) ? session.Preview : null, outputMs));
+                    session.IsFresh(now) ? session.Preview : null, outputMs, session.CenterGate(fresh, pad)));
                 if (phone != null) phone.WaitForUpdate();
                 else token.WaitHandle.WaitOne(2);
             }
@@ -213,6 +222,7 @@ internal sealed class Engine
         catch (Exception error) { Diagnostics.Write("control stopped after error", error); result = Friendly(error); }
         finally
         {
+            remote.Cancel("stopped");
             shutdown = Shutdown(
                 () => output?.Neutral() ?? true,
                 () => motion?.Dispose(),
@@ -446,24 +456,38 @@ internal sealed class DriveSession
         if (Stage is 1 or 2) Lost("校准已取消。");
     }
 
-    internal void Center(bool fresh, Pad pad)
+    internal int CenterEpoch { get; private set; }
+    internal double? PhoneAngle => phoneWheel?.RawAngle;
+    internal string CenterGate(bool fresh, Pad pad)
+    {
+        if (!fresh) return "input";
+        if (Stage < 3) return "calibrate";
+        if (pad.Throttle > 3 || pad.Brake > 3 || phoneWheel != null && pad.Buttons != 0) return "release";
+        if (phoneWheel is { Mounted: false }) return "mount";
+        return phoneWheel is { Stable: false } ? "moving" : "ready";
+    }
+
+    internal bool Center(bool fresh, Pad pad)
     {
         if (phoneWheel != null)
         {
             if (!fresh || !InputsReleased(pad) || !phoneWheel.Center())
-            { Message = "请将手机屏幕朝向自己，摆正静止半秒，松开扳机和按键再回中。"; return; }
+            { Message = "请将手机屏幕朝向自己，摆正静止半秒，松开扳机和按键再回中。"; return false; }
         }
         else if (!fresh || steering is null || pad.Throttle > 3 || pad.Brake > 3 || !steering.Center(Latest))
-        { if (!Recenter) Message = "请先完成校准，再停稳并松开两个扳机。"; return; }
+        { if (!Recenter) Message = "请先完成校准，再停稳并松开两个扳机。"; return false; }
+        CenterEpoch++;
         Stage = 4;
         Recenter = ResumePending = waitingForMotionCenter = false;
         gate.Reset();
         Message = "已回中。白名单游戏进入前台时启用方向盘。";
+        return true;
     }
 
     internal void Lost(string message)
     {
         if (Stage == 0) return;
+        CenterEpoch++;
         steering?.Invalidate();
         phoneWheel?.Invalidate();
         Stage = steering is null && phoneWheel is null ? 0 : 3;

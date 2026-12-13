@@ -14,7 +14,7 @@ using G7Probe;
 
 namespace G7Pro;
 
-internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetry> snapshot, Action dashboardCenter, bool dashboard = true)
+internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetry> snapshot, Action<RemoteCenter> dashboardCenter, bool dashboard = true)
 {
     internal const int Port = 38671;
     private volatile bool raceEnabled;
@@ -143,15 +143,17 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
             }
             owns = true;
             Interlocked.Exchange(ref pinUsed, 1);
+            long pairedAt = Stopwatch.GetTimestamp();
             if (steering) Input.Interrupt();
             await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { key, steering, dashboard }),
                 WebSocketMessageType.Text, true, token.Token);
-            var send = SendDashboard(socket, token.Token);
+            RemoteCenter press = null;
+            var send = SendDashboard(socket, token.Token, pairedAt, () => Volatile.Read(ref press));
             try
             {
                 long lastSeq = 0;
                 double lastTime = -1, lastAngle = 0;
-                long lastCenter = 0, lastEcho = 0;
+                long lastCenter = 0, lastEcho = 0, lastId = 0;
                 while (!send.IsCompleted && socket.State == WebSocketState.Open)
                 {
                     token.CancelAfter(2000);
@@ -170,12 +172,25 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
                         lastEcho = echo;
                     }
                     if (packet.Length == 2 && packet[1] == 0) continue;
-                    if (packet.Length == 2 && packet[1] == 1)
+                    if (packet.Length is 2 or 3 && packet[1] == 1)
                     {
-                        if (dashboard && Frame.Seconds(now, lastCenter) >= .4)
+                        if (!dashboard) continue;
+                        // Accept the previous page's two-field press. New pages correlate
+                        // each result and never replay an unacknowledged request.
+                        double raw = packet.Length == 2 ? lastId + 1 : packet[2];
+                        if (!double.IsFinite(raw) || raw != Math.Truncate(raw) || raw < 1 || raw > 9007199254740991L) break;
+                        if (raw <= lastId) continue;
+                        lastId = (long)raw;
+                        var next = new RemoteCenter(lastId, now, token.Token);
+                        Interlocked.Exchange(ref press, next)?.Cancel();
+                        var view = snapshot();
+                        if (lastCenter != 0 && Frame.Seconds(now, lastCenter) < .4) next.Cancel("cooldown");
+                        else if (!view.Running) next.Cancel("stopped");
+                        else if (!view.Fresh || steering && (view.FrameAt < pairedAt || Input.Diagnostic == null)) next.Cancel("input");
+                        else
                         {
-                            if (steering) Input.RequestCenter(); else dashboardCenter();
                             lastCenter = now;
+                            dashboardCenter(next);
                         }
                         continue;
                     }
@@ -195,7 +210,7 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
                     Input.Offer(frame);
                 }
             }
-            finally { token.Cancel(); await send; }
+            finally { token.Cancel(); press?.Cancel(); await send; }
         }
         catch (Exception error) when (error is WebSocketException or OperationCanceledException or JsonException or IOException) { }
         finally
@@ -209,19 +224,25 @@ internal sealed class PhoneHost(LanAdapter adapter, bool steering, Func<Telemetr
         }
     }
 
-    private async Task SendDashboard(WebSocket socket, CancellationToken token)
+    private async Task SendDashboard(WebSocket socket, CancellationToken token, long pairedAt, Func<RemoteCenter> latestCenter)
     {
         using var feed = new RaceFeed();
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
         do
         {
             var view = snapshot();
+            // The engine snapshot can still belong to the previous socket on the first tick.
+            // Never show that angle or enable the button until this connection supplies a frame.
+            if (steering && view.Running && view.FrameAt < pairedAt)
+                view = new Telemetry("等待当前连接的转向数据", 3, true, CenterHint: "input");
+            var center = latestCenter();
             var race = RaceEnabled ? feed.Poll(view, true, Stopwatch.GetTimestamp()) : null;
             if (race == null) feed.Dispose();
             long echo = (long)(Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency));
             var bytes = !dashboard ? JsonSerializer.SerializeToUtf8Bytes(new { echo, running = view.Running }) :
                 JsonSerializer.SerializeToUtf8Bytes(new {
                 echo,
+                centerHint = view.CenterHint, centerId = center?.Id, centerState = center?.State,
                 angle = Math.Round(view.Angle, 1), gas = view.Throttle, brake = view.Brake,
                 preview = view.Preview.HasValue ? Math.Round(view.Preview.Value, 1) : (double?)null,
                 race = race == null ? null : new { state = race.State, kmh = race.Kmh, rpm = race.Rpm, limit = race.Limit, gear = race.Gear },

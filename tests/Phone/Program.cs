@@ -44,8 +44,9 @@ namespace G7Pro
             }
         }
 
-        static async Task Main()
+        static async Task Main(string[] args)
         {
+            if (args is ["--browser-fixture"]) { await BrowserFixture(); return; }
             List<string> proof = [];
             TestProviderContract();
             TestRace();
@@ -63,8 +64,9 @@ namespace G7Pro
         static async Task Handshake(bool steering, bool showDashboard = true)
         {
             int centered = 0;
+            long fakeFrame = 0;
             var host = new PhoneHost(new("test", IPAddress.Loopback, 8), steering,
-                () => new Telemetry("fixture", 4, true, true, true, -450, 200, 15, 61), () => centered++, showDashboard);
+                () => new Telemetry("fixture", 4, true, true, true, -450, 200, 15, 61, FrameAt: Volatile.Read(ref fakeFrame)), press => { Interlocked.Increment(ref centered); press.Cancel("release"); }, showDashboard);
             using var deadline = new CancellationTokenSource(12000);
             var ct = deadline.Token;
             await host.StartAsync();
@@ -108,6 +110,14 @@ namespace G7Pro
                 using (var other = await Connect(key)) Require(await Read(other) == "", "second simultaneous client refused");
                 var dashboard = JsonDocument.Parse(await Read(conn)).RootElement;
                 Require(auth.GetProperty("dashboard").GetBoolean() == showDashboard, "independent dashboard capability");
+                if (showDashboard && steering)
+                {
+                    Require(!dashboard.GetProperty("ready").GetBoolean() && !dashboard.GetProperty("fresh").GetBoolean() &&
+                        dashboard.GetProperty("angle").GetDouble() == 0, "hide the last session's stale stage and angle");
+                    Volatile.Write(ref fakeFrame, System.Diagnostics.Stopwatch.GetTimestamp());
+                    do { dashboard = JsonDocument.Parse(await Read(conn)).RootElement; }
+                    while (!dashboard.GetProperty("fresh").GetBoolean());
+                }
                 if (showDashboard)
                     Require(dashboard.GetProperty("angle").GetDouble() == -450 && dashboard.GetProperty("gas").GetInt32() == 200,
                         "dashboard telemetry");
@@ -130,14 +140,26 @@ namespace G7Pro
                 await Send($"[{stamp},1]");
                 if (showDashboard)
                 {
-                    while (steering ? !host.Input.TakeCenter() : centered == 0) await Task.Delay(2, ct);
+                    while (Volatile.Read(ref centered) == 0) await Task.Delay(2, ct);
+                    JsonElement ack;
+                    do { ack = JsonDocument.Parse(await Read(conn)).RootElement; }
+                    while (ack.GetProperty("centerId").ValueKind == JsonValueKind.Null || ack.GetProperty("centerState").GetString() == "queued");
+                    Require(ack.GetProperty("centerState").GetString() == "release", "specific rejection reaches caller");
+                    stamp = ack.GetProperty("echo").GetInt64();
+                    await Send($"[{stamp},1,1]");
+                    await Send($"[{stamp},1,2]");
+                    do { ack = JsonDocument.Parse(await Read(conn)).RootElement; }
+                    while (ack.GetProperty("centerId").GetInt64() != 2 || ack.GetProperty("centerState").GetString() == "queued");
+                    Require(ack.GetProperty("centerState").GetString() == "cooldown" && Volatile.Read(ref centered) == 1,
+                        "repeated ID ignored and next rapid press acknowledged without triggering again");
+                    stamp = ack.GetProperty("echo").GetInt64();
                 }
                 else
                 {
                     // Acknowledged by the following valid frame, not an arbitrary sleep.
                     await Send($"[{stamp},2,116,32,0,0,0,9.81,0,0,4]");
                     while (host.Input.Diagnostic?.Sequence != 2) await Task.Delay(2, ct);
-                    Require(!host.Input.TakeCenter() && centered == 0, "no remote center without dashboard assignment");
+                    Require(centered == 0, "no remote center without dashboard assignment");
                 }
                 await Send(steering ? $"[{stamp},1,101,40,0,0,0,9.81,0,0,0]" : $"[{stamp},2,101,40,0,0,0,9.81,0,0,0]");
                 while (host.Connected) await Task.Delay(2, ct);

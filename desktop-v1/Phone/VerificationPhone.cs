@@ -41,6 +41,56 @@ internal static partial class Verification
         }
         Require(!drive.AcceptPhone(Sample(0, double.NaN)) && !drive.AcceptPhone(Sample(0) with { Gravity = default }),
             "拒绝无效六轴和角度");
+        var test = new DriveSession(true);
+        var mailbox = new CenterMailbox();
+        RemoteCenter Press(int ms, CancellationToken token = default)
+        {
+            var ticket = new RemoteCenter(ms, At(ms), token);
+            mailbox.Submit(ticket);
+            return ticket;
+        }
+        void Tick(int ms, double angle = 0, double velocity = 0, Pad pad = default)
+        {
+            test.AcceptPhone(Sample(ms, angle) with { Gyro = new(0, 0, velocity) });
+            bool fresh = test.UpdateInput(At(ms), true, false, pad);
+            mailbox.Process(test, At(ms), fresh, pad);
+        }
+        var tap = Press(0);
+        Tick(0, 0, 12);
+        for (int t = 20; t <= 300; t += 20) Tick(t);
+        Require(tap.State == "queued" && test.Stage == 3 && !test.MaySend(true, default), "轻触扰动不可提前接通");
+        Tick(340);
+        Require(tap.State == "accepted" && test.Stage == 4, "一次手动请求通过原静止门槛");
+        var again = Press(360);
+        Tick(360, 1, 8);
+        Require(again.State == "moving" && test.Stage == 4, "不能用现有第 4 阶段误报二次回中成功");
+        test.PhoneInterrupted();
+        var turnPress = Press(380);
+        Tick(380);
+        Tick(400, 3, 20);
+        Require(turnPress.State == "moving" && test.Stage == 3, "转动取消请求");
+        var heldPress = Press(420);
+        Tick(420, pad: new Pad { Buttons = 1 });
+        Require(heldPress.State == "release", "按键未松时明确拒绝");
+        var expired = Press(440);
+        for (int t = 440; t <= 1200; t += 20) Tick(t, 0, 7);
+        Require(expired.State == "expired", "等待时间有限");
+        using var disconnected = new CancellationTokenSource();
+        var oldPress = Press(1220, disconnected.Token);
+        Tick(1220);
+        disconnected.Cancel();
+        Tick(1240);
+        var gapPress = Press(1260);
+        Tick(1260);
+        Tick(1520);
+        for (int t = 1540; t <= 601540; t += 20) Tick(t);
+        Require(oldPress.State == "cancelled" && gapPress.State == "cancelled" && test.Stage == 3,
+            "断线或间断取消，静置不自动回中");
+        var newPress = Press(601560);
+        Tick(601560);
+        for (int t = 601580; t <= 1201580; t += 20) Tick(t);
+        Require(newPress.State == "accepted" && test.MaySend(true, default), "保持静止且帧正常不会失效");
+        proof.Add("手机回中：触碰扰动、运动拒绝、按键、超时、断线取消和模拟 10 分钟静置通过。");
         var quick = new DriveSession(true);
         quick.AcceptPhone(Sample(0, 137));
         int k = 0;
@@ -126,14 +176,12 @@ internal static partial class Verification
         drive.AcceptPhone(Sample(2350, 800));
         Require(!drive.MaySend(true, default) && drive.Recenter, "长间隔先恢复新帧仍须回中");
         input.Offer(Sample(2360));
-        input.RequestCenter();
         input.Open(CancellationToken.None);
-        Require(input.Drain(_ => throw new Exception()) && !input.TakeCenter() && input.Diagnostic == null,
-            "启动丢弃旧样本与回中请求，但不误报断线");
+        Require(input.Drain(_ => throw new Exception()) && input.Diagnostic == null,
+            "启动丢弃旧样本，但不误报断线");
         input.Offer(Sample(2370));
-        input.RequestCenter();
         input.Interrupt();
-        Require(!input.Drain(_ => throw new Exception()) && !input.TakeCenter(), "断线清空积压帧及旧回中请求");
+        Require(!input.Drain(_ => throw new Exception()), "断线清空积压帧");
         input.Offer(Sample(2400) with { Sequence = 1 });
         input.Offer(Sample(2410) with { Sequence = 3 });
         var timing = input.Intervals;

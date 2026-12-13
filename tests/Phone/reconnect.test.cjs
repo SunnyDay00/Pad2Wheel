@@ -1,0 +1,94 @@
+// Build tests/Phone first. Chromium runs the actual embedded page / local HTTPS /
+// WebSocket / input mailbox / DriveSession. Only DeviceMotion and the pad are fixtures.
+const {chromium}=require('playwright');
+const {spawn}=require('node:child_process');
+const {createInterface}=require('node:readline');
+const {once}=require('node:events');
+const assert=require('node:assert/strict');
+const path=require('node:path');
+(async()=>{
+ const b=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined,headless:true});
+ const app=spawn('dotnet',[path.join(__dirname,'bin/Debug/net10.0/PhoneTests.dll'),'--browser-fixture'],
+   {stdio:['pipe','pipe','inherit']});
+ const lines=createInterface({input:app.stdout});
+ const exit=once(app,'exit');
+ try{
+   const [link]=await Promise.race([once(lines,'line'),exit.then(()=>{throw Error('fixture closed')})]);
+   assert(/^https:\/\/127\.0\.0\.1:38671\/#/.test(link));
+   const p=await b.newPage({hasTouch:true,isMobile:true,viewport:{width:844,height:390},ignoreHTTPSErrors:true});
+   p.setDefaultTimeout(4000);
+   const errors=[];p.on('pageerror',e=>errors.push(e.message));
+   await p.addInitScript(()=>{
+     Object.defineProperty(window,"DeviceMotionEvent",{value:{requestPermission:async()=>"granted"}});
+     window.degrees=0;window.spin=0;window.sampling=true;window.sent=0;
+     setInterval(()=>{
+       if(!window.sampling)return;
+       const ev=new Event('devicemotion');
+       const a=window.degrees*Math.PI/180;
+       Object.assign(ev,{rotationRate:{alpha:0,beta:0,gamma:window.spin},
+         accelerationIncludingGravity:{x:9.81*Math.cos(a),y:9.81*Math.sin(a),z:0}});
+       window.dispatchEvent(ev);window.sent++;
+     },16);
+   });
+   await p.goto(link);
+   const wait=fragment=>p.waitForFunction(f=>document.querySelector('#msg').textContent.includes(f),fragment);
+   const center=()=>p.locator('#center').tap();
+   async function connect(){
+     await p.locator('#connect').tap();
+     await p.waitForSelector('#level');
+     await wait('摆正后点回中');
+     assert.equal(await p.locator('#center').isEnabled(),true);
+   }
+   async function leave(){
+     await p.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+     await p.waitForSelector('#join');
+   }
+   await connect();
+   assert(await p.isChecked('#upright'));
+   app.stdin.write('hold\n');await wait('请松开');
+   await center();await wait('请松开');await p.waitForFunction(()=>document.querySelector('#center').disabled===false);
+   app.stdin.write('release\n');await wait('摆正后点回中');
+   await center();await wait('已回中');await wait('输出中');
+   for(const sign of [1,-1]){
+     await p.evaluate(k=>{window.spin=-k*120},sign);
+     await p.waitForFunction(k=>parseFloat(document.querySelector('#angle').textContent)*k>8,sign);
+     await p.evaluate(()=>{window.spin=0});
+     await p.waitForFunction(k=>document.querySelector('#rpm').textContent.includes(k>0?'右转':'左转'),sign);
+     const valid=await p.evaluate(k=>parseFloat(document.querySelector('#dial').style.transform.slice(7))*k<0,sign);
+     assert(valid);
+   }
+   if(process.env.COCKPIT_SHOTS)await p.screenshot({path:process.env.COCKPIT_SHOTS+'/level-on.png'});
+   await p.locator('#upright').uncheck();
+   if(process.env.COCKPIT_SHOTS)await p.screenshot({path:process.env.COCKPIT_SHOTS+'/level-off.png'});
+   assert.equal(await p.evaluate(()=>document.querySelector('#dial').style.transform),'');
+   await p.evaluate(()=>{window.spin=-150});
+   await p.waitForFunction(()=>parseFloat(document.querySelector('#angle').textContent)>6);
+   await p.evaluate(()=>{window.spin=0});
+   await leave();
+   for(let n=1;n<=3;n++){
+     await p.setViewportSize(n===2?{width:390,height:844}:{width:844,height:390});
+     await connect();
+     assert.equal(await p.isChecked('#upright'),false);
+     if(n===2 && process.env.COCKPIT_SHOTS)await p.screenshot({path:process.env.COCKPIT_SHOTS+'/level-portrait.png'});
+     await center(); await wait('已回中');
+     if(n<3)await leave();
+   }
+   await wait('输出中');
+   const duration=Number(process.env.IDLE_SECONDS || 5);
+   await p.waitForTimeout(duration*1000);
+   assert.equal(await p.textContent('#msg'),'输出中');
+   await p.evaluate(()=>{window.sampling=false});
+   await p.waitForSelector('#join');
+   assert.match(await p.textContent('#guide'),/六轴|中断|断开|停发/);
+   await p.evaluate(()=>{window.sampling=true});
+   await connect(); await center(); await wait('已回中');
+   await leave();
+   await p.reload();await p.waitForSelector('#connect');
+   assert.equal(await p.isChecked('#upright'),false);
+   assert.deepEqual(errors,[]);
+   console.log('PASS: HTTPS/WSS + real DriveSession, release guard, signed pose, upright preference, 3 reconnects, '+
+     duration+'s stationary, sensor stall + manual recovery');
+ }finally{
+   app.stdin.end('quit\n');lines.close();await b.close();await exit;
+ }
+})().catch(e=>{console.error(e.message.replace(/#[a-fA-F0-9]{32}/g,'#redacted'));process.exitCode=1});
