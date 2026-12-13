@@ -185,8 +185,18 @@ const notices={accepted:'已回中',queued:'已收到 · 保持静止',cancelled
   stopped:'请先在电脑启动',release:'请松开扳机和按键',mount:'请将屏幕朝向自己',moving:'请摆正停稳后回中',
   calibrate:'请先在电脑完成校准',busy:'未发送 · 网络忙，请重试',timeout:'未收到确认 · 请核对电脑'};
 let centerSeq=0, pending=0, sentAt=0, notice='', showUntil=0;
+let syncSince=0,awaitingProbe=false;
+function pauseDisplay(){
+  if(syncSince)return;
+  syncSince=performance.now()||1;
+  pending=0;notice='';poseAngle=null;updateLevel();
+  $('center').disabled=true;$('center').textContent='回中';
+  $('angle').textContent='—';$('stats').textContent='— Hz · — ms';
+  updatePedal('gas',0,false);updatePedal('brake',0,false);updateInstruments(null);
+  $('msg').textContent=steering?'同步暂停 · 恢复后请回中':'仪表暂停 · 等待同步';
+}
 function resetPress(){
-  centerSeq=pending=sentAt=showUntil=0;notice='';$('center').textContent='回中';
+  syncSince=0;awaitingProbe=false;centerSeq=pending=sentAt=showUntil=0;notice='';$('center').textContent='回中';
 }
 function notifyPress(code){
   notice=code;showUntil=performance.now()+1300;
@@ -251,12 +261,21 @@ $('connect').onclick=async()=>{
       keepAwake();lastStatus=performance.now();lastMotion=lastStatus;
       if(steering)window.addEventListener('devicemotion',measure);
       timer=setInterval(()=>{
-        if(performance.now()-lastStatus>=250){reset('电脑数据超时，请重新连接。',4203);return}
+        const silent=performance.now()-lastStatus;
+        if(silent>=2000 || (syncSince && performance.now()-syncSince>=2000)){
+          reset('电脑数据超时，请重新连接。',4203);return
+        }
+        if(silent>=250 && !syncSince){
+          awaitingProbe=true;pauseDisplay();send([echo,-1]);
+        }
         if(steering && performance.now()-lastMotion>2000){reset(last?'传感器已停发，请保持亮屏并重新连接、回中。':'未收到六轴数据，请检查传感器授权、HTTPS 证书及设备支持。',last?4205:4204);return}
         if(!steering || !last)send([echo,0]);
       },100);return
     }
-    lastStatus=performance.now();echo=m.echo;send([echo,0]);
+    lastStatus=performance.now();echo=m.echo;send([echo,awaitingProbe && !m.sync?-1:0]);
+    if(m.sync){awaitingProbe=false;pauseDisplay();return}
+    if(awaitingProbe)return;
+    syncSince=0;
     if(!dashboard){$('msg').textContent=m.running?'手机转向已连接 · 请在电脑首页回中':'已连接 · 请在电脑首页启动';return}
     const preview=!m.ready && Number.isFinite(m.preview);
     const pose=m.ready?m.angle:preview?m.preview:null;

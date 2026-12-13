@@ -19,6 +19,23 @@ const path=require('node:path');
    p.setDefaultTimeout(4000);
    const errors=[];p.on('pageerror',e=>errors.push(e.message));
    await p.addInitScript(()=>{
+     // Delay only PC -> phone status delivery, leaving sensor uplink, JS timers
+     // and the underlying WSS connection running. Replay in original order.
+     const NativeSocket=window.WebSocket;
+     window.WebSocket=class extends NativeSocket{
+       constructor(url){
+         super(url);
+         const held=[];
+         this.addEventListener('message',e=>{
+           if(!window.delayDownlink)return;
+           e.stopImmediatePropagation();held.push(e.data);
+           if(held.length===1)setTimeout(()=>{
+             window.delayDownlink=0;
+             for(const data of held.splice(0))this.dispatchEvent(new MessageEvent('message',{data}));
+           },window.delayDownlink);
+         });
+       }
+     };
      Object.defineProperty(window,"DeviceMotionEvent",{value:{requestPermission:async()=>"granted"}});
      window.degrees=0;window.spin=0;window.sampling=true;window.sent=0;
      setInterval(()=>{
@@ -79,6 +96,14 @@ const path=require('node:path');
    await p.waitForTimeout(duration*1000);
    assert(await p.isVisible('#cockpit'),'foreground flat stationary session remains connected');
    assert.equal(await p.textContent('#msg'),'输出中');
+   await p.evaluate(()=>{window.delayDownlink=425});
+   await wait('同步暂停');
+   assert(await p.isDisabled('#center'));
+   await p.evaluate(()=>{window.flat=false});
+   await wait('摆正后点回中');
+   assert(await p.isVisible('#cockpit'));
+   assert.match(await p.textContent('#msg'),/未回中/);
+   await center();await wait('已回中');await wait('输出中');
    await p.evaluate(()=>{window.sampling=false});
    await p.waitForSelector('#join');
    assert.match(await p.textContent('#guide'),/六轴|中断|断开|停发/);
@@ -89,7 +114,7 @@ const path=require('node:path');
    assert.equal(await p.isChecked('#upright'),false);
    assert.deepEqual(errors,[]);
    console.log('PASS: HTTPS/WSS + real DriveSession, release guard, signed pose, upright preference, 3 reconnects, '+
-     duration+'s flat stationary, sensor stall + manual recovery');
+     duration+'s flat stationary, 425ms status hold + manual center, sensor stall + manual recovery');
  }finally{
    app.stdin.end('quit\n');lines.close();await b.close();await exit;
  }

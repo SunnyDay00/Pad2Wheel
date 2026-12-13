@@ -193,6 +193,48 @@ namespace G7Pro
                         Require(host.LastDisconnect.Contains(reason.ToString()) && !host.LastDisconnect.Contains(key),
                             $"expected {reason}, got {host.LastDisconnect}");
                     }
+                    // Hold a previously valid echo while fresh IMU events continue. Reproduce
+                    // 4101 without pausing the socket reader or the phone's sampling clock.
+                    using var delayed = await Pair();
+                    Require(!host.Input.Drain(_ => { }), "repaired steering requires manual center");
+                    async Task<JsonElement> Status(ClientWebSocket peer) => JsonDocument.Parse(await Read(peer)).RootElement;
+                    async Task Write(ClientWebSocket peer, string text) =>
+                        await peer.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, ct);
+                    long heldEcho = (await Status(delayed)).GetProperty("echo").GetInt64();
+                    for (int i = 1; i <= 19; i++)
+                    {
+                        await Write(delayed, $"[{heldEcho},{i},{17*i},0,0,0,0,0,0,9.81,0]");
+                        await Task.Delay(17, ct);
+                    }
+                    JsonElement probe;
+                    do { probe = await Status(delayed); } while (!probe.TryGetProperty("sync", out _));
+                    Require(host.Connected && host.Input.Diagnostic == null && !host.Input.Drain(_ => { }),
+                        "expired feedback interrupts steering immediately but preserves pairing");
+                    long probeEcho = probe.GetProperty("echo").GetInt64();
+                    await Write(delayed, $"[{probeEcho},1,1]");
+                    await Write(delayed, $"[{probeEcho},0]");
+                    do { probe = await Status(delayed); } while (probe.TryGetProperty("sync", out _));
+                    Require(host.Input.Diagnostic == null && Volatile.Read(ref centered) == 1 &&
+                        !probe.GetProperty("ready").GetBoolean(), "no center or old pose from recovery heartbeat");
+                    long resume = probe.GetProperty("echo").GetInt64();
+                    await Write(delayed, $"[{resume},20,340,0,0,0,0,0,0,9.81,0]");
+                    while (host.Input.Diagnostic?.Sequence != 20) await Task.Delay(2, ct);
+                    Require(host.Connected, "first fresh sample after new round trip");
+                    await delayed.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", ct);
+                    await Expect(1000);
+
+                    using var stale = await Pair();
+                    long stuck = (await Status(stale)).GetProperty("echo").GetInt64();
+                    await Write(stale, $"[{stuck},0]");
+                    await Task.Delay(270, ct);
+                    await Write(stale, $"[{stuck},0]");
+                    for(int i=0;i<11 && host.Connected;i++)
+                    {
+                        await Task.Delay(200, ct);
+                        if (host.Connected) await Write(stale, $"[{stuck},0]");
+                    }
+                    await Expect(4101);
+                    Console.WriteLine("PASS: 17ms stationary IMU with expired echo, paired pause, rejected center, fresh probe and bounded disconnect");
                     using var large = await Pair();
                     await large.SendAsync(new byte[1024], WebSocketMessageType.Text, false, ct);
                     await Expect(4107);

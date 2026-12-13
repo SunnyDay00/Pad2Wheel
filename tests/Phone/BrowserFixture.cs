@@ -15,7 +15,7 @@ internal static partial class Verification
         Telemetry snapshot = new("fixture", 3, true);
         var host = new PhoneHost(new("test", IPAddress.Loopback, 8), true,
             () => Volatile.Read(ref snapshot), mailbox.Submit);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(8));
         await host.StartAsync();
         try
         {

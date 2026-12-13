@@ -23,13 +23,17 @@ Windows 11 x64 测试版。**没有手机也能照常用 G7 Pro。** 完整解�
 
 即便手机放平，正常持续上报时也不会按静置时间断开。平放可能不符合**回中**姿态，不是断开条件。服务端每 50 毫秒下发状态，网页回复回执。每条 WebSocket 消息允许分段收齐，总长仍限 1024 字节，分段不会刷新同一条消息的接收期限。方向盘 250 毫秒断流保护、配对和手动回中要求不变。
 
+**回执年龄不等于转向时延。** 手机的多条六轴消息会携带同一枚电脑状态时间戳。已建立的连接中，若电脑检查到回执已满 250 毫秒，或手机检测到状态长时间未更新，立即暂停同步。手机转向清空旧输入、取消待处理的回中并停止输出，不把过期数据当作有效转向。此时只暂时保留配对，不必立刻重新扫码。收到暂停后发出的新回执和新的合格六轴数据，仍须摆正并手动回中。同步超过 2 秒未恢复则断开。纯仪表模式的暂停不影响手柄转向。手机切到后台和传感器停发的保护不变。
+
 断开后先看手机提示和电脑首页的手机配对页。4101 表示收到的回执已过期，4103–4106 表示六轴时序、数值或角度检查失败，4107 表示消息格式或长度异常，4108 表示两秒没收到完整消息。4201–4207 是网页主动关闭时报告的原因。1006 只代表非正常关闭，不能单凭它归因于某个网络或手机设置。若关闭帧无法送达，两端提示可能不同。
 
 只读查看最近的本机断开摘要（不含地址、配对码、证书或原始六轴数据）：
 
 ```powershell
-Get-Content -LiteralPath "$env:LOCALAPPDATA\OpenBot\G7ProWheel\V1\g7pro-trace.txt" -Tail 200 | Select-String 'phone closed code=' | Select-Object -Last 5
+Get-Content -LiteralPath "$env:LOCALAPPDATA\OpenBot\G7ProWheel\V1\g7pro-trace.txt" -Tail 200 | Select-String 'phone (paused|synchronized|closed)' | Select-Object -Last 5
 ```
+
+`phone paused` 表示暂停，`phone synchronized` 表示回执恢复，不表示方向盘恢复输出。`reused` 表示回显时间戳是否与上次相同；`lastSendMs` 是距电脑最近一次生成状态时间戳的间隔，`newerStatusMs` 是该时间戳比异常包所用时间戳新多少毫秒，不能当作网络实测往返。`phone closed` 表示连接结束。
 
 `durationMs` 是连接时长；`lastRxMs` 和 `lastMotionMs` 是断开时距上一条完整消息、有效运动帧的毫秒数，`echoAgeMs` 和 `sensorGapMs` 是最近检查的回执年龄和传感器帧间隔。-1 表示无样本。不要发配对页完整截图或二维码。
 
