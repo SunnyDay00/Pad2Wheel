@@ -155,7 +155,7 @@ internal sealed partial class MainWindow : Window
     private GameProfile Current => store.Games.First(g => g.Id == selected);
     private Telemetry Snapshot => showSample ? sample : engine.State;
 
-    private void Route() => engine.SetRouting(new(store.Games.ToArray(), store.Settings.AutoSwitch, selected));
+    private void Route() => engine.SetRouting(new(store.Games.ToArray(), store.Settings.AutoSwitch, selected, store.Settings.GripFeedback));
 
     private void Rebuild()
     {
@@ -340,12 +340,6 @@ internal sealed partial class MainWindow : Window
         }
         else Add(canvas, Action("＋  添加设备", () => Navigate("devices")), 932, 23, 200, 52);
         if (Map.Hardware.Ports.Length > 0) Add(canvas, Action("外设连接与校准", ProbePorts), 516, 23, 182, 52);
-        if (Map.Pedals == Source.Pad || Map.Buttons == Source.Pad || Map.Hardware.Triggers)
-        {
-            grip = Action("FH4 握把短震", GripPanel);
-            Add(canvas, grip, 715, 23, 198, 52);
-        }
-        else grip = null;
         Canvas stage = Panel(canvas, 25, 101, 1006, 587, true);
         Add(stage, Text("实时转向", 19, strong: true), 23, 23, 200);
         var profile = store.Games.FirstOrDefault(g => g.Id == Snapshot?.Game) ?? Current;
@@ -510,6 +504,7 @@ internal sealed partial class MainWindow : Window
         }
         Canvas tuning = Panel(canvas, 25, 214, 793, 706, true);
         Add(tuning, Text("转向手感", 22, strong: true), 23, 22, 180);
+        AddGripOverride(tuning, game);
         Add(tuning, Action("自检", CheckEnvironment), 494, 20, 64, 35);
         Add(tuning, Action(game.Allowed ? "白名单已开" : "加入白名单",
             () => SaveGame(Find(game.Id) with { Allowed = !Find(game.Id).Allowed })), 568, 20, 95, 35);
@@ -701,7 +696,8 @@ internal sealed partial class MainWindow : Window
         Add(rates, Candidate("不设上限"), 374, 64, 110, 39);
         Add(rates, Text("候选档位待实机。真实手柄回传频率通过实际采样计数。", 13, colors.Muted), 23, 125, 625);
 
-        Canvas protection = Panel(canvas, 25, 494, 1336, 272);
+        AddGlobalGrip();
+        Canvas protection = Panel(canvas, 25, 642, 1336, 272);
         Add(protection, Text("安全与恢复", 22, strong: true), 23, 21, 390);
         Add(protection, Text("读取使用微软原厂 Xbox 驱动。切到桌面或其他游戏时，方向盘自动回中并释放输出。", 15),
             23, 63, 1270);
@@ -723,7 +719,7 @@ internal sealed partial class MainWindow : Window
     {
         Window dialog = Dialog("恢复全局默认设置", 492, 210);
         Canvas body = (Canvas)dialog.Content;
-        Add(body, Text("恢复主题、白名单总开关、省电和快捷键。", 15), 24, 70, 441, 58);
+        Add(body, Text("恢复主题、白名单总开关、省电、快捷键和全局握把反馈。各游戏的单独设置不变。", 15), 24, 70, 441, 58);
         Add(body, Action("取消", dialog.Close), 255, 153, 90, 37);
         Add(body, Action("恢复", () =>
         {
@@ -907,11 +903,6 @@ internal sealed partial class MainWindow : Window
             homeStart.Content = s.Running ? "安全停止" : !Map.CanStart ? "分配转向" :
                 phoneSteering ? phoneHost?.Connected == true ? "启动手机转向" : "扫码连接手机" : Map.Steering == Source.External ? "启动外设转向" : "连接并启动手柄";
             homeStart.IsEnabled = !changingHost && !clearing;
-            if (grip != null)
-            {
-                grip.Content = engine.Race.Armed ? engine.Race.State == "busy" ? "端口忙 · 关闭短震" : "关闭 FH4 短震" : "FH4 握把短震";
-                grip.IsEnabled = engine.Race.Armed || s.Fresh;
-            }
             homeCenter.IsEnabled = s.Fresh && s.Stage >= 3;
         }
         string connection = !Map.CanStart ? "缺少转向来源" : s.Ambiguous ? "手柄冲突" :

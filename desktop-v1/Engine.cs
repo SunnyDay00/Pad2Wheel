@@ -12,7 +12,7 @@ internal sealed record Telemetry(string Message, int Stage = 0, bool Running = f
     double OutputRate = 0, string Game = "", string Foreground = "", long FrameAt = 0,
     bool Recenter = false, bool ResumePending = false, uint Buttons = 0,
     bool MotionReady = false, bool PadReady = false, bool Ambiguous = false,
-    double? Preview = null, double OutputMs = -1, string CenterHint = null, int CenterEpoch = 0, string ExternalIssue = null)
+    double? Preview = null, double OutputMs = -1, string CenterHint = null, int CenterEpoch = 0, string ExternalIssue = null, bool GripEnabled = false)
 {
     internal double DisplayAngle => Preview ?? Angle;
 }
@@ -110,7 +110,7 @@ internal sealed class Engine
             var phone = motion as PhoneInput;
             var absolute = source as AbsoluteSource;
             var session = new DriveSession(phone != null, absolute != null);
-            using var race = Race.Run(() => State, token);
+            using var race = Race.Run(() => State, token, mixer.GripSlot);
             var foreground = new Foreground();
             Func<string> foregroundExecutable = foreground.Executable;
             var inputRate = new Rate();
@@ -139,6 +139,7 @@ internal sealed class Engine
                     checkAt = now + Stopwatch.Frequency / 5;
                 }
                 bool connected = mixer.Read(Stopwatch.GetTimestamp(), out var pad, out bool ambiguous);
+                if (Race.Armed && mixer.GripSlot < 0) Race.Disarm();
                 bool newSample = false;
                 if (!motion.Drain(frame =>
                 {
@@ -179,7 +180,8 @@ internal sealed class Engine
                 session.CheckCalibration(now);
 
                 string name = foreground.Current();
-                var profile = Volatile.Read(ref routing).Match(name, foregroundExecutable);
+                var rules = Volatile.Read(ref routing);
+                var profile = rules.Match(name, foregroundExecutable);
                 string nextId = profile?.Id ?? "";
                 if (!string.Equals(activeId, nextId, StringComparison.Ordinal))
                 {
@@ -228,7 +230,7 @@ internal sealed class Engine
                 Publish(new Telemetry(session.Message, session.Stage, true, live, fresh, session.Angle,
                     pad.Throttle, pad.Brake, session.IsFresh(now) ? inputHz : 0, live ? outputHz : 0, nextId, name, session.Latest.At,
                     session.Recenter, session.ResumePending, pad.Buttons, session.IsFresh(now), connected && !ambiguous, ambiguous,
-                    session.IsFresh(now) ? session.Preview : null, outputMs, session.CenterGate(fresh, pad), session.CenterEpoch, external?.Problem));
+                    session.IsFresh(now) ? session.Preview : null, outputMs, session.CenterGate(fresh, pad), session.CenterEpoch, external?.Problem, rules.WantsGrip(profile)));
                 if (phone != null) phone.WaitForUpdate();
                 else token.WaitHandle.WaitOne(2);
             }

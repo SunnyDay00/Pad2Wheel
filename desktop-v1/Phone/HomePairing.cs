@@ -108,7 +108,7 @@ internal sealed partial class MainWindow
         {
             var fh4 = new CheckBox
             {
-                Content = "接收 FH4 实时仪表  ·  仅限本机 UDP 127.0.0.1:31364，与独立震动试验二选一",
+                Content = "接收 FH4 实时仪表  ·  可与内置握把反馈同时开启  ·  本机 UDP 127.0.0.1:31364",
                 IsChecked = raceEnabled, Foreground = colors.Ink, FontSize = 15,
                 VerticalContentAlignment = VerticalAlignment.Center
             };

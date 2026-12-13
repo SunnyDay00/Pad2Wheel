@@ -41,7 +41,7 @@ internal readonly record struct RacePacket(uint Timestamp, RaceStatus Status, fl
     }
 }
 
-// Shared by the optional dashboard and independently confirmed left grip.
+// Shared by the optional dashboard and independently selected grip feedback.
 // Busy or malformed telemetry is never a reason to interrupt steering.
 internal sealed class RaceFeed(int port = RaceFeed.Port) : IDisposable
 {
@@ -193,9 +193,9 @@ internal sealed class RumbleEffects
     }
 }
 
-// XInput has no stable serial number. Require the sole slot and an explicit A/B
-// gesture every session. A missing or ambiguous reading revokes the grant.
-internal sealed class RaceHub(int port = RaceFeed.Port, Func<int> soleSlot = null, Func<uint,ushort,uint> motor = null)
+// The physical target must match the slot already bound by the input mixer.
+internal sealed class RaceHub(int port = RaceFeed.Port, Func<int> soleSlot = null, Func<uint,ushort,uint> motor = null,
+    Func<int,string> identify = null)
 {
     private int CurrentSlot() => soleSlot?.Invoke() ?? Pad.Single(Pad.ReadSlot, out _);
     private volatile IPEndPoint endpoint;
@@ -204,12 +204,7 @@ internal sealed class RaceHub(int port = RaceFeed.Port, Func<int> soleSlot = nul
     private volatile int slot = -1;
     private int subscribers;
     internal bool Armed => slot >= 0;
-    internal string State => status.State;
-    internal void Arm(int target)
-    {
-        if (target is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(target));
-        slot = target;
-    }
+    private string Identify(int index) => (identify ?? GripTarget.Signature)(index);
     internal void Disarm() => slot = -1;
     internal Demand Dashboard() => new(this);
     internal sealed class Demand(RaceHub hub) : IDisposable
@@ -234,11 +229,14 @@ internal sealed class RaceHub(int port = RaceFeed.Port, Func<int> soleSlot = nul
     private static extern uint XInputSetState(uint index, ref Motors motors);
 
     internal static bool Safe(Telemetry view, long now) => view.Running && view.Live && view.Fresh &&
-        view.Stage == 4 && !view.Ambiguous && view.PadReady && view.Game == "fh4" &&
-        string.Equals(view.Foreground, "ForzaHorizon4.exe", StringComparison.OrdinalIgnoreCase) &&
+        view.Stage == 4 && !view.Ambiguous && view.PadReady && GripTarget.Eligible(view) &&
         view.FrameAt > 0 && Frame.Seconds(now, view.FrameAt) is >= 0 and < 0.20;
 
-    internal IDisposable Run(Func<Telemetry> read, CancellationToken token) => new Worker(this, read, token);
+    internal IDisposable Run(Func<Telemetry> read, CancellationToken token, int boundSlot)
+    {
+        slot = boundSlot is >= 0 and <= 3 ? boundSlot : -1;
+        return new Worker(this, read, token);
+    }
     private sealed class Worker : IDisposable
     {
         private readonly CancellationTokenSource stop;
@@ -262,10 +260,12 @@ internal sealed class RaceHub(int port = RaceFeed.Port, Func<int> soleSlot = nul
         using var receiver = new RaceFeed(port);
         int active = -1;
         uint? observed = null;
+        string signature = null;
         var effects = new RumbleEffects((left, right) =>
         {
             if (left > 0 && (active < 0 || active != slot || token.IsCancellationRequested ||
-                !Safe(read(), Stopwatch.GetTimestamp()) || CurrentSlot() != active))
+                signature == null || CurrentSlot() != active || Identify(active) != signature ||
+                !Safe(read(), Stopwatch.GetTimestamp())))
                 throw new InvalidOperationException("手柄或游戏状态已改变。");
             if (active < 0) return;
             var motors = new Motors { Left = (ushort)Math.Round(Math.Clamp(left, 0, .20) * ushort.MaxValue) };
@@ -280,12 +280,19 @@ internal sealed class RaceHub(int port = RaceFeed.Port, Func<int> soleSlot = nul
                 long now = Stopwatch.GetTimestamp();
                 try
                 {
-                    int requested = slot;
+                    int requested = GripTarget.Eligible(view) ? slot : -1;
                     if (active != requested) { effects.Reset(); active = requested; }
-                    if (active >= 0 && CurrentSlot() != active)
+                    if (slot >= 0 && (view.Ambiguous || active >= 0 && CurrentSlot() != slot))
                     {
                         effects.Reset();
                         Disarm();
+                        active = -1;
+                    }
+                    if (active >= 0 && signature == null && (signature = Identify(active)) == null)
+                    {
+                        effects.Reset();
+                        Disarm();
+                        Diagnostics.Write("grip: no unique physical XInput vibration target");
                         active = -1;
                     }
                     status = receiver.Poll(view, active >= 0 || Volatile.Read(ref subscribers) > 0, now);

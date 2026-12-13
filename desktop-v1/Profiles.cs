@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace G7Pro;
 
 internal sealed record GameProfile(string Id, string Name, string Process, bool Allowed, int Range,
-    double Deadzone, string Curve, bool OwnRate, int Done, bool SteamInputOff, string Executable = null)
+    double Deadzone, string Curve, bool OwnRate, int Done, bool SteamInputOff, string Executable = null, bool? GripFeedback = null)
 {
     internal double Output(double angle)
     {
@@ -21,7 +21,7 @@ internal sealed record GameProfile(string Id, string Name, string Process, bool 
 }
 
 internal sealed record Preferences(bool Light = false, bool Freeze = true, bool AutoSwitch = true,
-    string Hotkey = "C", string Selected = "fh4");
+    string Hotkey = "C", string Selected = "fh4", bool GripFeedback = true);
 
 internal sealed class Profiles
 {
@@ -190,8 +190,9 @@ internal sealed class Profiles
     }
 }
 
-internal sealed record Routing(GameProfile[] Games, bool Auto, string Selected)
+internal sealed record Routing(GameProfile[] Games, bool Auto, string Selected, bool GripFeedback = true)
 {
+    internal bool WantsGrip(GameProfile game) => game is { Allowed: true } && (game.GripFeedback ?? GripFeedback);
     internal GameProfile Match(string name, Func<string> executable = null)
     {
         if (string.IsNullOrEmpty(name)) return null;

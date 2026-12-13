@@ -59,9 +59,10 @@ internal interface IButtonSource
 // 合成层：每轮把踏板和按键两个通道读成一份 Pad。
 // 两个通道都在线才算手柄在线；任一通道认出多个设备都按「多个手柄」处理。
 // 离线通道的数值一律为 0，与 V1.3.1 读不到手柄时送出空手柄的做法一致。
-internal sealed class InputMixer(IPedalSource pedals, IButtonSource buttons, ExtensionBus bus = null)
+internal sealed class InputMixer(IPedalSource pedals, IButtonSource buttons, ExtensionBus bus = null, XInputPad routed = null)
 {
     internal ExtensionBus Bus => bus;
+    internal int GripSlot => routed?.BoundSlot ?? -1;
     internal IPedalSource Pedals { get; } = pedals;
     internal IButtonSource Buttons { get; } = buttons;
 
@@ -120,7 +121,7 @@ internal static class Channels
             ChannelSetup.G7ProMotion => new G7ProMotionSource(wireless),
             _ => throw new UserIssue($"不认识的转向来源：{setup.Steering}。")
         };
-        return (motion, new InputMixer(pedals, buttons, bus));
+        return (motion, new InputMixer(pedals, buttons, bus, pedals is NoPedals && buttons is NoButtons && setup.Rig?.Triggers != true ? null : pad));
     }
 }
 
@@ -137,10 +138,14 @@ internal sealed class XInputPad
     private Pad latest;
 
     internal XInputPad() : this(new Controller()) { }
-    private XInputPad(Controller controller) : this(controller.Bind, controller.Read) { }
+    private XInputPad(Controller controller) : this(controller.Bind, controller.Read, () => controller.BoundSlot) { }
+    private readonly Func<int> slot;
+    private bool lost;
+    internal int BoundSlot => bound && !lost ? slot?.Invoke() ?? -1 : -1;
 
-    internal XInputPad(Action bind, Reader read)
+    internal XInputPad(Action bind, Reader read, Func<int> slot = null)
     {
+        this.slot = slot;
         this.bind = bind;
         this.read = read;
         Triggers = new TriggerChannel(this);
@@ -163,6 +168,7 @@ internal sealed class XInputPad
         if (now == readAt) return;
         readAt = now;
         connected = read(out latest, out ambiguous);
+        if (!connected || ambiguous) lost = true;
         Reads++;
     }
 

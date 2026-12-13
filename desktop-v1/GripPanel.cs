@@ -1,46 +1,37 @@
 using System.Windows.Controls;
-using System.Windows.Threading;
-using G7Probe;
 
 namespace G7Pro;
 
 internal sealed partial class MainWindow
 {
-    private Button grip;
-    private void GripPanel()
+    private void AddGlobalGrip()
     {
-        if (engine.Race.Armed) { engine.Race.Disarm(); return; }
-        if (!engine.Busy || !engine.State.Fresh || !engine.State.PadReady)
-        { Banner("请先启动底座，确认手柄与转向数据正常。"); return; }
-        int slot = Pad.Single(Pad.ReadSlot, out _);
-        if (slot < 0) { Banner("请只连接要震动的那一只 Xbox 兼容手柄。"); return; }
-        var dialog = Dialog("地平线 4  /  左握把短震", 580, 321);
-        var body = (Canvas)dialog.Content;
-        Add(body, Text($"本次启动 · XInput #{slot + 1} · 换挡和打滑短震，不是力反馈。\n请关闭独立试验，在游戏打开数据输出 127.0.0.1:31364。\n请只保留目标手柄，XInput 无法核实型号。", 16), 24, 72, 535, 100);
-        var instruction = Text("", 19, colors.Ready);
-        Add(body, instruction, 24, 183, 535, 61);
-        Add(body, Action("取消", dialog.Close), 421, 251, 133, 43);
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        int phase = 0;
-        timer.Tick += (_, _) =>
+        var box = Panel(canvas, 25, 494, 1336, 134);
+        Add(box, Text("握把反馈", 22, strong:true), 23, 16, 285);
+        Setting(box, "默认启用短震", "每款游戏可以单独覆盖", 60, store.Settings.GripFeedback,
+            enabled => UpdateSettings(store.Settings with { GripFeedback = enabled }, true));
+        Add(box, Text("仅向已分配、可确认的单只 XInput 手柄发送短震。不改游戏自身的震动设置。", 15), 345, 26, 956, 35);
+        Add(box, Text("目前支持《地平线 4》换挡与打滑。游戏数据输出填 127.0.0.1:31364，可与手机仪表同时使用。", 14, colors.Muted),
+            345, 65, 957, 54);
+    }
+
+    private void AddGripOverride(Canvas box, GameProfile game)
+    {
+        string state = game.GripFeedback switch { true => "开", false => "关", _ => store.Settings.GripFeedback ? "全局 · 开" : "全局 · 关" };
+        string support = GripTarget.Supports(game.Id) ? "由游戏遥测触发，需开启数据输出。" : "暂无此游戏的反馈来源，设置仅保存。";
+        Add(box, Action("握把反馈  /  " + state + "  ▾", () =>
         {
-            if (!dialog.IsActive) { phase = 0; return; }
-            Pad pad;
-            int actual;
-            try { actual = Pad.Single(Pad.ReadSlot, out pad); }
-            catch (UserIssue error) { dialog.Close(); Banner(error.Message); return; }
-            if (watch.Elapsed.TotalSeconds > 30 || !engine.Busy || !engine.State.Fresh || actual != slot)
-            { dialog.Close(); Banner("确认超时或连接改变，未开启震动。"); return; }
-            if (pad.Buttons == 0 && phase is 0 or 2 or 4) phase++;
-            else if (phase == 1 && pad.Buttons == 1) phase++;
-            else if (phase == 3 && pad.Buttons == 2) phase++;
-            else if (pad.Buttons != 0 && !(phase == 2 && pad.Buttons == 1 || phase == 4 && pad.Buttons == 2)) phase = 0;
-            instruction.Text = phase switch { 1 => "在目标手柄按一下 A，再松开。", 3 => "按一下 B 并松开，确认开启短震。", _ => "请松开按键。" };
-            if (phase == 5) { engine.Race.Arm(slot); dialog.Close(); }
-        };
-        dialog.Closed += (_, _) => timer.Stop();
-        dialog.Loaded += (_, _) => timer.Start();
-        dialog.ShowDialog();
+            var dialog = Dialog("握把反馈  /  仅此游戏", 540, 258);
+            var body = (Canvas)dialog.Content;
+            Add(body, Text(support, 16), 24, 74, 492, 35);
+            Add(body, Text("沿用全局时，修改全局开关会同步生效。单独设置只对本游戏有效。", 14, colors.Muted), 24, 114, 492, 54);
+            foreach (var (label, mode, x) in new (string, bool?, int)[] {
+                (store.Settings.GripFeedback ? "沿用全局（开）" : "沿用全局（关）",null,24), ("本游戏开",true,193), ("本游戏关",false,362) })
+                Add(body, Action(label, () =>
+                {
+                    if (SaveGame(Find(game.Id) with { GripFeedback = mode })) dialog.Close();
+                }, game.GripFeedback == mode), x, 184, 152, 44);
+            dialog.ShowDialog();
+        }, tip: support), 282, 20, 198, 35);
     }
 }

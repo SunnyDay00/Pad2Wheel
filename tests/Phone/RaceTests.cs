@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using G7Probe;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -7,8 +8,61 @@ namespace G7Pro;
 
 internal static partial class Verification
 {
+    private static void TestGripPreferences()
+    {
+        string folder = Path.Combine(Path.GetTempPath(),"p2w-grip-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var settings = Path.Combine(folder,"settings.json");
+            File.WriteAllText(settings,"""{"Schema":1,"Preferences":{"Light":true,"Freeze":false,"Hotkey":"H","Selected":"fh4","AutoSwitch":false}}""");
+            var previous = Profiles.Json(Profiles.Forza with { Range=540, Deadzone=3.5, Curve="soft" });
+            var old = System.Text.Json.Nodes.JsonNode.Parse(previous);
+            old["Profile"].AsObject().Remove("GripFeedback");
+            string gameFile = Path.Combine(folder,"game-fh4.json");
+            File.WriteAllText(gameFile,old.ToJsonString());
+            var initial = new Profiles(folder);
+            var profile = initial.Games.First(g => g.Id=="fh4");
+            Require(initial.Settings.GripFeedback && initial.Settings.Hotkey=="H" && !initial.Settings.AutoSwitch &&
+                profile.GripFeedback==null && profile.Range==540 && profile.Curve=="soft" && profile.Deadzone==3.5,
+                "legacy defaults and custom fields");
+            Require(!File.ReadAllText(gameFile).Contains("GripFeedback") && !File.ReadAllText(settings).Contains("GripFeedback"),
+                "no migration writes");
+            foreach (var global in new[]{false,true})
+            foreach (bool? mode in new bool?[]{null,false,true})
+            {
+                initial.Save(initial.Settings with { GripFeedback=global });
+                initial.Save(profile with { GripFeedback=mode });
+                var now = new Profiles(folder);
+                var rules = new Routing(now.Games.ToArray(),now.Settings.AutoSwitch,now.Settings.Selected,now.Settings.GripFeedback);
+                var match = rules.Match("ForzaHorizon4.exe");
+                Require(match == (profile with { GripFeedback=mode }) && rules.WantsGrip(match)==(mode ?? global) &&
+                    !rules.WantsGrip(rules.Match("other.exe")) && !rules.WantsGrip(match with {Allowed=false}), "grip override matrix");
+            }
+        }
+        finally { Directory.Delete(folder,true); }
+        bool connected = true;
+        var fake = new XInputPad(()=>{},(out Pad value,out bool ambiguous)=>{value=default; ambiguous=false; return connected;},()=>2);
+        var routed = Channels.Create(ChannelSetup.Default,true,fake).Mixer;
+        var unused = Channels.Create(new ChannelSetup(Pedals:ChannelSetup.Off, Buttons:ChannelSetup.Off),true,fake).Mixer;
+        Require(routed.GripSlot==-1,"must bind first");
+        routed.Pedals.Open(); routed.Buttons.Open();
+        Require(routed.GripSlot==2 && unused.GripSlot==-1,"only explicitly routed slot");
+        connected=false;
+        routed.Read(42,out _,out _);
+        connected=true;
+        routed.Read(43,out _,out _);
+        Require(routed.GripSlot==-1, "lost slot not silently rebound");
+        string id=@"HID\VID_045E&PID_02FF&IG_00\A";
+        Require(GripTarget.Unique([id])==id && GripTarget.Unique([])==null && GripTarget.Unique([id,id+"2"])==null &&
+            GripTarget.UsbChain([@"USB\VID_X",@"USB\ROOT_HUB30"]) && !GripTarget.UsbChain([@"USB\VID_X",@"ROOT\VIRTUAL"]),
+            "no missing, ambiguous or virtual USB chain");
+        Console.WriteLine("PASS: legacy settings, global default, all game overrides, routing and physical target checks");
+    }
+
     private static void TestRace()
     {
+        TestGripPreferences();
         var data = new byte[324];
         void Write(int offset, float value) => BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(offset), value);
         void Stamp(uint value) => BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(4), value);
@@ -86,10 +140,11 @@ internal static partial class Verification
         effects.Feed(shift with { Timestamp = 127, Slip = 1.2f }, 720);
         effects.Reset();
         Require(writes.Count == 6 && writes[^1] == 0, "cut pulse on loss");
-        var valid = game with { Stage = 4, Live = true, Fresh = true, FrameAt = now, PadReady = true };
+        var valid = game with { Stage = 4, Live = true, Fresh = true, FrameAt = now, PadReady = true, GripEnabled = true };
         Require(RaceHub.Safe(valid, now) && !RaceHub.Safe(valid, At(200)) &&
             !RaceHub.Safe(valid with { Live = false }, now) && !RaceHub.Safe(valid with { PadReady = false }, now) &&
-            !RaceHub.Safe(valid with { Foreground = "other" }, now), "no rumble outside live control");
+            !RaceHub.Safe(valid with { Foreground = "other" }, now) && !RaceHub.Safe(valid with { GripEnabled=false },now) &&
+            !RaceHub.Safe(valid with { Game="ets2" },now) && !RaceHub.Safe(valid with { Stage=3 },now), "no rumble outside live control");
         // Exercise the real single-owner background pump with a local sender and fake motors.
         int slot = 2, level = 0;
         var hub = new RaceHub(0, () => Volatile.Read(ref slot), (index,left) =>
@@ -97,12 +152,12 @@ internal static partial class Verification
             Require(index == 2, "rumble slot");
             Volatile.Write(ref level,left);
             return 0;
-        });
-        var current = valid;
+        }, _ => "usb-A");
+        var current = valid with {GripEnabled=false};
         using var display = hub.Dashboard();
         display.Read(true);
         static void WaitFor(Func<bool> check,string message) => Require(SpinWait.SpinUntil(check,1500),message);
-        using (hub.Run(() => Volatile.Read(ref current) with { FrameAt = Stopwatch.GetTimestamp() },default))
+        using (hub.Run(() => Volatile.Read(ref current) with { FrameAt = Stopwatch.GetTimestamp() },default,2))
         {
             WaitFor(() => hub.Endpoint != null,"dashboard demand opens port");
             var endpoint = hub.Endpoint;
@@ -115,8 +170,8 @@ internal static partial class Verification
             }
             Packet(1,200);
             WaitFor(() => display.Read(true).Gear == 1, "dashboard live");
-            Require(level == 0, "no motor before explicit grant");
-            hub.Arm(2);
+            Require(level == 0, "dashboard alone without motor");
+            Volatile.Write(ref current,valid);
             Thread.Sleep(45);
             Packet(2,201);
             WaitFor(() => display.Read(true).Gear == 2, "shared dashboard");
@@ -133,11 +188,37 @@ internal static partial class Verification
             Volatile.Write(ref current,other);
             WaitFor(() => Volatile.Read(ref level)==0 && hub.Endpoint == null, "foreground loss");
             Volatile.Write(ref slot,-1);
+            Volatile.Write(ref current,valid);
             WaitFor(() => !hub.Armed, "revoke on disconnect");
         }
         Require(level == 0 && !hub.Armed,"stop at exit");
+        foreach (var test in new[]{(bound:-1,actual:2,identity:"usb-A"),(bound:2,actual:-2,identity:"usb-A"),
+            (bound:2,actual:1,identity:"usb-A"),(bound:2,actual:2,identity:(string)null)})
+        {
+            var isolated = new RaceHub(0,()=>test.actual,(_,_)=>{Interlocked.Increment(ref level);return 0;},_=>test.identity);
+            using var run = isolated.Run(()=>valid with { FrameAt=Stopwatch.GetTimestamp() },default,test.bound);
+            WaitFor(()=>!isolated.Armed,"untrusted target disarmed");
+            Require(isolated.Endpoint==null && level==0,"no unsolicited receiver/rumble");
+        }
+        string signature = "A";
+        var swap = new RaceHub(0,()=>2,(_,strength)=>{ if (strength>0) Interlocked.Increment(ref level); return 0; },_=>Volatile.Read(ref signature));
+        var selected = valid;
+        using (swap.Run(()=>Volatile.Read(ref selected) with { FrameAt=Stopwatch.GetTimestamp() },default,2))
+        {
+            WaitFor(()=>swap.Endpoint!=null,"motor-only receiver, no phone");
+            Volatile.Write(ref selected,valid with {GripEnabled=false});
+            WaitFor(()=>swap.Endpoint==null,"disabling grip closes motor-only receiver");
+            Volatile.Write(ref selected,valid);
+            WaitFor(()=>swap.Endpoint!=null,"override enables motor-only receiver");
+            Volatile.Write(ref signature,"B");
+            Write(180,1.3f); data[0]=1; Stamp(300);
+            sender.Send(data,data.Length,swap.Endpoint);
+            WaitFor(()=>!swap.Armed,"replacement in same slot must not rumble");
+            Require(level==0,"no nonzero write to replacement");
+        }
+        Console.WriteLine("PASS: no-phone feedback, disable/re-enable, same-slot replacement guard");
         Console.WriteLine("PASS: shared real UDP pump, fake XInput, pause/focus/device loss and exit");
-        Console.WriteLine("PASS: opt-in grip shifts, slip, stop, bounds and focus gate");
+        Console.WriteLine("PASS: routed grip shifts, slip, stop, bounds and focus gate");
         Console.WriteLine("PASS: FH4 loopback, 323/324, unit conversion, bad fields, exclusive bind, reordering, pause/stale and recovery");
     }
 }

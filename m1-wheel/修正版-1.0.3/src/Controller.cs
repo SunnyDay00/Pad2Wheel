@@ -8,6 +8,7 @@ namespace G7Probe
     {
         private static readonly Func<uint, Pad?> ReadSlot = Pad.ReadSlot;
         private int slot = -1;
+        internal int BoundSlot { get { return slot; } }
 
         internal void Bind()
         {
