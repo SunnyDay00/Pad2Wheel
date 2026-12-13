@@ -21,6 +21,7 @@ internal sealed record DeviceMap(
     internal static readonly Role[] Roles = Enum.GetValues<Role>();
     internal static readonly DeviceMap Empty = new(1, 0, 0, 0, 0, 0);
     internal static readonly DeviceMap Default = new(1, Source.G7 | Source.Pad, Source.G7, Source.Pad, Source.Pad, 0);
+    internal bool UsesPad => Pedals == Source.Pad || Buttons == Source.Pad || Hardware.Triggers;
     internal bool UsesPhone => Steering == Source.Phone || Dashboard == Source.Phone;
     internal Rack Hardware => Rig ?? Rack.Empty;
     internal bool Valid => (Version == 1 && Rig == null || Version == 2 && Rig != null) && Hardware.Valid(this) && (Devices & ~(Source.G7 | Source.Pad | Source.Phone)) == 0 &&

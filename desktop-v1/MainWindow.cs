@@ -383,7 +383,7 @@ internal sealed partial class MainWindow : Window
         }
 
         Canvas pedals = Panel(canvas, 1047, 101, 313, 263, true);
-        Add(pedals, Text(Map.Pedals == Source.External ? "踏板行程" : "扳机行程", 19, strong: true), 20, 22, 180);
+        Add(pedals, Text(Map.Pedals == Source.Pad ? "扳机行程" : "踏板行程", 19, strong: true), 20, 22, 180);
         brake = Pedal(pedals, true, 70);
         throttle = Pedal(pedals, false, 157);
         Canvas rates = Panel(canvas, 1047, 377, 313, 273);
@@ -538,7 +538,7 @@ internal sealed partial class MainWindow : Window
         }
         Canvas area = Panel(tuning, 24, 344, 742, 309, darkInset: true);
         Add(area, Text("方向盘输出", 12, colors.Muted), 15, 12, 145);
-        Add(area, Text("手柄转向", 12, colors.Muted, align: TextAlignment.Right), 601, 12, 125);
+        Add(area, Text("输入转角", 12, colors.Muted, align: TextAlignment.Right), 601, 12, 125);
         Add(area, Text("+100%", 12, colors.Muted, digits: true), 12, 39, 48);
         Add(area, Text("−100%", 12, colors.Muted, digits: true), 12, 256, 48);
         var plot = new Plot(colors, true) { Profile = game };
@@ -566,7 +566,8 @@ internal sealed partial class MainWindow : Window
 
         Canvas setup = Panel(canvas, 832, 214, 529, 706);
         SetupActions(setup, game);
-        var binding = new Canvas { Width = 509, Height = forza ? 680 : 420 };
+        var rows = GuideRow.Build(Map, forza);
+        var binding = new Canvas { Width = 509, Height = 257 + rows.Length * 45 };
         var fallback = new ScrollViewer { Content = binding, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         Add(setup, fallback, 0, 252, 529, 440);
@@ -574,57 +575,47 @@ internal sealed partial class MainWindow : Window
         Add(binding, Text(forza ? "游戏内打开「设置 → 控制 → 方向盘」" : truck
             ? "进入控制设置，选择方向盘并分别绑定三条轴" : "在游戏内选择虚拟方向盘并按顺序绑定", 13, colors.Muted),
             24, 63, 477);
-        var rows = BindingRows(forza);
-        if (Map.Steering == Source.External) rows[0].Input = "转动外设绝对轴";
-        if (Map.Pedals == Source.External) { rows[1].Input = "外设油门"; rows[2].Input = "外设刹车"; }
         var count = Text("", 14, colors.Good, align: TextAlignment.Right);
         var progress = new ProgressBar { Minimum = 0, Maximum = rows.Length, Background = colors.Edge, Foreground = colors.Good, BorderThickness = new Thickness(0) };
         Add(binding, count, 372, 26, 131);
         Add(binding, progress, 25, 93, 477, 4);
         Add(binding, Text("游戏里的动作", 12, colors.Muted), 61, 117, 170);
-        Add(binding, Text("输入操作", 12, colors.Muted, align: TextAlignment.Right), 370, 117, 123);
+        Add(binding, Text("vJoy · 当前来源", 12, colors.Muted, align: TextAlignment.Right), 370, 117, 123);
         void Count()
         {
-            int done = System.Numerics.BitOperations.PopCount((uint)Find(game.Id).Done & ((1u << rows.Length) - 1));
-            count.Text = $"已完成 {done} / {rows.Length}";
+            int done = rows.Count(r => r.Checked(Find(game.Id)));
+            count.Text = $"已核对 {done} / {rows.Length}";
             progress.Value = done;
         }
         for (int i = 0; i < rows.Length; i++)
         {
-            int bit = 1 << i;
+            var row = rows[i];
             int y = 144 + 45 * i;
-            var check = new CheckBox { IsChecked = (game.Done & bit) != 0, VerticalContentAlignment = VerticalAlignment.Center, Template = ChecklistFrame, Foreground = colors.Accent, Background = colors.Recess, BorderBrush = colors.Edge };
+            var check = new CheckBox { IsChecked = row.Checked(game), IsEnabled = row.Output.Assigned, VerticalContentAlignment = VerticalAlignment.Center, Template = ChecklistFrame, Foreground = colors.Accent, Background = colors.Recess, BorderBrush = colors.Edge };
             AutomationProperties.SetName(check, rows[i].Action);
             Add(binding, check, 26, y + 12, 25, 25);
             Add(binding, Text($"{i + 1:00}", 13, colors.Muted, digits: true), 60, y + 14, 38);
-            Add(binding, Text(rows[i].Action, 15), 100, y + 12, 231);
-            Add(binding, Text(rows[i].Input, 14, colors.Muted, align: TextAlignment.Right), 318, y + 12, 175);
+            Add(binding, Text(rows[i].Action, 15), 100, y + 12, 133);
+            var origin = Text(Short(row.Output.Display, 23), 14, row.Output.Assigned ? colors.Muted : colors.Warm, align: TextAlignment.Right);
+            origin.ToolTip = row.Output.Display;
+            Add(binding, origin, 235, y + 12, 258);
             Add(binding, new Border { Background = colors.Edge }, 25, y + 44, 478, 1);
             check.Click += (_, _) =>
             {
                 var profile = Find(game.Id);
-                if (SaveGame(profile with { Done = check.IsChecked == true ? profile.Done | bit : profile.Done & ~bit }, false))
+                if (SaveGame(row.Mark(profile, check.IsChecked == true), false))
                     Count();
-                else check.IsChecked = (profile.Done & bit) != 0;
+                else check.IsChecked = row.Checked(profile);
             };
         }
         Count();
-        if (forza)
-        {
-            Canvas hint = Panel(binding, 25, 618, 477, 61, darkInset: true);
-            Add(hint, Text("完成绑定后，用键盘 X 保存。", 15, colors.Accent, strong: true), 15, 9, 447);
-            Add(hint, Text(Map[Role.Auxiliary] == Source.External ? "已自定义辅助映射，请按 vJoy 键号核对游戏内功能。" : "按手柄默认布局，B 升挡、X 降挡。使用导入配置时按 Esc 返回。", 12, colors.Muted), 15, 35, 450);
-        }
-        else
-            Add(binding, Text(truck ? "独立 X/Y/Z 三轴，首次实机绑定待确认。" : "先绑定三轴，再按游戏提示补齐其他按键。",
-                14, colors.Muted), 26, 324, 466, 67);
+        int bottom = 154 + 45 * rows.Length;
+        var help = rows.Any(r => !r.Output.Assigned) ? "有未分配项。若游戏要求必填，请添加来源或在游戏允许时保留键盘操作。" :
+            forza ? "手动绑定后按键盘 X 保存；使用导入配置则按 Esc 返回。以游戏内自定义键位为准。" :
+            "按游戏要求补齐其他按键。打勾仅代表手动核对，不会写入游戏。";
+        Add(binding, Text(help, 14, colors.Muted), 25, bottom, 460, 52);
+        if (game.Done != 0) Add(binding, Text("旧版勾选已保留为历史，请按动作重新核对。", 13, colors.Muted), 25, bottom+54, 460);
     }
-
-    internal static (string Action, string Input)[] BindingRows(bool forza) => forza
-        ? [("转向", "左右转动手柄"), ("加速", "RT 右扳机"), ("刹车", "LT 左扳机"), ("手刹", "A"),
-            ("切换视角", "RB"), ("下一个广播", "十字键右"), ("启动", "手柄 X"), ("倒转", "Y"),
-            ("暂停", "菜单键"), ("启动 Anna", "十字键下")]
-        : [("转向", "左右转动手柄"), ("油门", "RT 右扳机"), ("刹车", "LT 左扳机")];
 
     private GameProfile Find(string id) => store.Games.First(g => g.Id == id);
 
@@ -907,8 +898,8 @@ internal sealed partial class MainWindow : Window
         }
         string connection = !Map.CanStart ? "缺少转向来源" : s.Ambiguous ? "手柄冲突" :
             s.ExternalIssue != null ? "等待外设" : s.Fresh ? phoneSteering ? "手机已连接" : Map.Steering == Source.External ? "外设已连接" : "2.4G 已连接" :
-            s.Running ? s.MotionReady ? "等待手柄" : phoneSteering ? "等待手机数据" : "等待体感数据" :
-            phoneSteering ? phoneHost?.Connected == true ? "手机已配对" : "手机未连接" : "未读取手柄";
+            s.Running ? s.MotionReady ? Map.UsesPad ? "等待手柄" : "等待设备" : phoneSteering ? "等待手机数据" : "等待体感数据" :
+            phoneSteering ? phoneHost?.Connected == true ? "手机已配对" : "手机未连接" : Map.Steering == Source.External ? "外设未启动" : "未读取手柄";
         Set(connected, "● " + connection, s.Fresh ? colors.Good : colors.Muted);
         var (wheelState, wheelColor) = WheelStatus(s);
         Set(outputState, "● " + wheelState, wheelColor);
@@ -937,7 +928,7 @@ internal sealed partial class MainWindow : Window
         string note = s.Message;
         if (s.Running && s.Ambiguous) note = "多个手柄或插槽已变更，已暂停。请只保留一只 XInput 手柄并重新启动。";
         else if (s.Running && s.ExternalIssue != null) note = s.ExternalIssue + "。请点外设连接与校准重连，恢复后手动回中。";
-        else if (s.Running && s.MotionReady && !s.PadReady && !s.Fresh)
+        else if (Map.UsesPad && s.Running && s.MotionReady && !s.PadReady && !s.Fresh)
             note = "缺少已分配的 XInput 手柄，已暂停。请检查手柄或在设备页关闭不需要的通道。";
         else if (!s.Running && !Map.CanStart) note = "请先到「设备与通道」分配转向。";
         else if (phoneSteering && !s.Running && s.Message is "体感服务未启动。" or "体感服务已停止。")

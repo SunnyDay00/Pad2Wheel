@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace G7Pro;
 
 internal sealed record GameProfile(string Id, string Name, string Process, bool Allowed, int Range,
-    double Deadzone, string Curve, bool OwnRate, int Done, bool SteamInputOff, string Executable = null, bool? GripFeedback = null)
+    double Deadzone, string Curve, bool OwnRate, int Done, bool SteamInputOff, string Executable = null, bool? GripFeedback = null, string[] CheckedActions = null)
 {
     internal double Output(double angle)
     {
@@ -124,7 +124,9 @@ internal sealed class Profiles
         (game.Process.Length == 0 ? !game.Allowed : GameExecutable.ValidFileName(game.Process)) &&
         (game.Executable is null || GameExecutable.IsMatch(game, game.Executable)) &&
         game.Range is 360 or 540 or 720 or 900 && double.IsFinite(game.Deadzone) &&
-        game.Deadzone is >= 0 and <= 8 && game.Curve is "linear" or "soft" or "quick" && game.Done is >= 0 and < 1024;
+        game.Deadzone is >= 0 and <= 8 && game.Curve is "linear" or "soft" or "quick" && game.Done is >= 0 and < 1024 &&
+        (game.CheckedActions is null || game.CheckedActions.Length <= 128 &&
+            game.CheckedActions.All(k => k is {Length: >0 and <=64} && k.All(c => char.IsAsciiLetterOrDigit(c) || c == ':')));
 
     internal void Save(GameProfile profile)
     {
@@ -143,7 +145,7 @@ internal sealed class Profiles
         string path = GamePath(game.Id);
         RequireSafeDirectory();
         var saved = JsonSerializer.Deserialize<StoredProfile>(Read(path));
-        if (saved?.Schema != Schema || saved.Profile != game)
+        if (saved?.Schema != Schema || saved.Profile == null || Json(saved.Profile) != Json(game))
             throw new InvalidOperationException("配置已被其他程序修改，请重新打开 Pad2Wheel 后再删除。");
 
         clearIsolation();

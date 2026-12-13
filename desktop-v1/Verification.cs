@@ -82,8 +82,8 @@ internal static partial class Verification
             Render((FrameworkElement)window.Content, folder, "V1.2-实装-浅色设置.png");
             window.VerifyPage("home", health with { Angle = 24.8 });
             Render((FrameworkElement)window.Content, folder, "V1.2-实装-浅色首页.png");
-            Require(MainWindow.BindingRows(true).Length == 10 && MainWindow.BindingRows(true)[6].Input == "手柄 X" &&
-                MainWindow.BindingRows(false).Length == 3, "绑定清单与按键区分");
+            Require(GuideRow.Build(DeviceMap.Default,true).Length == 12 && GuideRow.Build(DeviceMap.Default,true)[6].Output.Origin == "手柄 X" &&
+                GuideRow.Build(DeviceMap.Default,false).Length == 3, "绑定清单与按键区分");
             checks.Add("界面：用真实 WPF 渲染含两种来源的校验图。-450.0° 用固定宽度，文字实测宽度小于预留列。图内角度与频率为验收输入。");
             var env = EnvironmentCheck.Run();
             checks.Add($"本机只读自检：{env.Axes}，{env.Hats}，{env.Racing}。");

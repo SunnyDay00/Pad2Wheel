@@ -42,6 +42,40 @@ internal static partial class Verification
         var setup = DeviceMap.Default.Register([p]).Route(Role.Pedals,new Binding(Role.Pedals,"pedals","a",1),
             new Binding(Role.Pedals,"pedals","b",2)).Route(Role.Auxiliary,new Binding(Role.Auxiliary,Binding.XInput,"LT",3),
             new Binding(Role.Auxiliary,Binding.XInput,"RT",2));
+        var routes = LogicalOutput.Table(setup);
+        Require(routes[4].Auxiliary && routes[4].Origin == "手柄 / RT" && routes[3].Origin == "手柄 A", "aux owns key 2");
+        var independent = setup.Add(Source.Phone).Assign(Role.Steering, Source.Phone).Remove(Source.Pad);
+        var guide = GuideRow.Build(independent,true);
+        var historical = Profiles.Forza with { Done = 1023 };
+        var marked = guide[1].Mark(guide[3].Mark(historical,true), true);
+        Require(!independent.UsesPad && independent.CanStart && guide[0].Output.Origin == "手机体感" &&
+            !guide[0].Checked(marked) && guide[1].Checked(marked) && !guide[3].Checked(marked) &&
+            marked.CheckedActions.SequenceEqual(["gas:Y"]) && guide.Skip(3).All(r => !r.Output.Assigned), "no phantom controller/history");
+        string scratch = Path.Combine(Path.GetTempPath(), "P2W-action-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var saved = marked with { Id = Guid.NewGuid().ToString("N"), Process = "guide.exe" };
+            new Profiles(scratch).Save(saved);
+            var profiles = new Profiles(scratch);
+            var custom = profiles.Games.Single(g => g.Id == saved.Id);
+            Require(guide[1].Checked(custom), "guide persists by action");
+            profiles.RemoveCustom(custom, () => {});
+            Require(new Profiles(scratch).Games.All(g => g.Id != saved.Id), "custom removal with progress");
+        }
+        finally { if (Directory.Exists(scratch)) Directory.Delete(scratch,true); }
+        using (var mobile = new PhoneInput())
+        {
+            var (motion, noPad) = Channels.Create(independent.Bind(mobile),true,null,candidate=>new TestProvider(candidate));
+            using var io = noPad.Bus;
+            io.Open(default);
+            noPad.Pedals.Open();
+            noPad.Buttons.Open();
+            Require(motion == mobile && noPad.GripSlot == -1 && SpinWait.SpinUntil(() =>
+                noPad.Read(Stopwatch.GetTimestamp(), out var sample, out _) && sample.Buttons == 0,1000), "phone+pedals without XInput");
+            Require(SpinWait.SpinUntil(() => !noPad.Read(Stopwatch.GetTimestamp(), out var sample, out _) &&
+                sample.Buttons == 0 && sample.Brake == 0 && sample.Throttle == 0,1000), "stale independent pedals fail closed");
+        }
+        Console.WriteLine("PASS: no-controller phone + pedals, optional keys, output ownership, action progress and stale stop");
         Pad xinput = new() { Buttons=7 };
         var fake = new XInputPad(()=>{},(out Pad result,out bool multiple)=>{ result=xinput; multiple=false; return true; });
         var (_,mixer) = Channels.Create(setup.Bind(null),true,fake, candidate=>new TestProvider(candidate));

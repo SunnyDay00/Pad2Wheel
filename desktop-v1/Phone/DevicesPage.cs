@@ -103,7 +103,10 @@ internal sealed partial class MainWindow
         Add(output, Text("虚拟方向盘", 22, strong:true, align:TextAlignment.Center), 0, 95, 344);
         Add(output, Text(Map.CanStart ? "vJoy  /  设备 1" : "缺少转向来源", 17, Map.CanStart ? colors.Ready : colors.Warm,
             align:TextAlignment.Center), 0, 145, 344);
-        Add(routes, Text("仪表盘只读。可在换挡与辅助中将轴或按键映射到 vJoy 按键。", 16, colors.Muted), 961, 351, 352, 90);
+        Add(routes, Action("查看三轴与 14 键", ShowOutputs), 962, 327, 344, 43);
+        if (Map.UsesPad && Map.Pedals == Source.External)
+            Add(routes, Edit("不使用手柄按键和 LT / RT", () => RemoveDevice(Source.Pad)), 962, 382, 344, 43);
+        else Add(routes, Text(Map.UsesPad ? "需要一只 XInput 手柄" : "无需 XInput 手柄 · 握把反馈不可用", 15, colors.Muted), 966, 390, 340, 48);
         Add(routes, Text(Locked ? "连接中不能改动来源。请先在首页安全停止并关闭配对。" :
             store.InvalidDevices ? "原设备配置无效，已暂停启动。请重新添加设备并分配来源。" :
             "选中单个通道即可更换来源。分配会自动保存，移除来源不会自动改用别的设备。", 16,
@@ -200,7 +203,8 @@ internal sealed partial class MainWindow
         foreach (var b in editControls) b.IsEnabled = !Locked;
         foreach (var (source, label) in deviceStates)
         {
-            var roles = DeviceMap.Roles.Where(r => Map[r] == source).Select(RoleName).ToArray();
+            var roles = DeviceMap.Roles.Where(r => Map[r] == source || source == Source.Pad && r == Role.Auxiliary && Map.Hardware.Triggers)
+                .Select(RoleName).ToArray();
             bool active = source switch
             {
                 Source.Phone => phoneHost?.Connected == true,

@@ -25,7 +25,7 @@ internal sealed partial class MainWindow
             Add(binding, Text("游戏配置", 22, strong: true), 24, 16, 460);
             Add(binding, Action("一键导入配置", () => OpenGameConfig(game, false), true), 24, 51, 231, 38);
             Add(binding, Action("一键还原备份", () => OpenGameConfig(game, true)), 270, 51, 233, 38);
-            Add(binding, Text("沿用原版手柄键位，首次修改会备份原配置。", 13, colors.Muted), 24, 99, 480, 26);
+            Add(binding, Text("游戏配置与设备分配独立；已有自定义键位可跳过导入。", 13, colors.Muted), 24, 99, 480, 26);
         }
         else
         {
