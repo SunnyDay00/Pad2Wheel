@@ -7,15 +7,19 @@ section{max-width:92vw}#join{padding:12px 0}h1{letter-spacing:.08em;font-size:24
 #dial{width:94vmin;height:94vmin;border-radius:100%;background:radial-gradient(#1c2c39,#111a24);border:1px solid #365266;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2vmin;font-size:3.4vmin;will-change:transform}
 #dial[hidden],section[hidden]{display:none}#angle{font:700 16vmin/1 system-ui;font-variant-numeric:tabular-nums;white-space:nowrap}#center{font-size:5vmin;padding:3vmin 10vmin}#stats{color:#83ccda;font-size:3.2vmin}
 #msg{font-size:3.7vmin;color:#d7f874;max-width:78vmin}#power{font-size:2.8vmin;color:#ffce7c}
+#compat{margin:12px 0;color:#b0c1cc;font-size:13px}#compat label{display:inline-block;padding-top:8px}#legacyAxis{width:auto;vertical-align:middle}
 </style>
 <section id="join"><h1>PAD2WHEEL</h1><p id="guide">请关闭系统自动旋转，固定手机，屏幕朝向驾驶员。<br>转向需允许访问运动传感器。</p>
-<input id="pin" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="电脑上的配对码"><button id="connect">连接电脑</button></section>
+<input id="pin" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="电脑上的配对码"><button id="connect">连接电脑</button>
+<details id="compat"><summary>转轴兼容设置</summary><label><input id="legacyAxis" type="checkbox">仅旧浏览器：以 α 代替 γ 作为屏幕转轴</label></details></section>
 <section id="dial" hidden><div id="msg">正在连接</div><div id="angle">—</div><div id="pedals">油门 —　刹车 —</div><div id="stats">— Hz · — ms</div><button id="center" disabled>回中</button><div id="power"></div></section>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
 const needsMotion=true;
 if(!needsMotion)$('guide').textContent='独立仪表盘 · 手柄负责转向，无需开启运动权限。';
+$('compat').hidden=!needsMotion;
+let legacyAxis=false;
 let token=location.hash.slice(1), ws=null, active=false, steering=false, dashboard=true, echo=0, last=0, seq=0, angle=0, rate=0, wake=null, timer=0, lastMotion=0, lastStatus=0;
 if(token){history.replaceState(null,'',location.pathname);$('pin').hidden=true}
 function reset(reason){
@@ -41,17 +45,22 @@ function measure(e){
   const t=e.timeStamp;
   if(!Number.isFinite(t) || t<0 || (last && t<=last))return;
   if(last && t-last>=250){reset('传感器中断。请摆正方向盘，重新连接并回中。');return}
-  if(last)angle-=(rate+r.alpha)*.0005*(t-last);
-  last=t;rate=r.alpha;lastMotion=performance.now();
+  // DeviceMotion rotationRate, NOT DeviceOrientation Euler angles. Android Chromium
+  // and iOS WebKit expose physical X/Y/Z as alpha/beta/gamma. Clockwise is positive here.
+  const x=legacyAxis?r.beta:r.alpha, y=legacyAxis?r.gamma:r.beta, z=legacyAxis?r.alpha:r.gamma;
+  if(last)angle-=(rate+z)*.0005*(t-last);
+  last=t;rate=z;lastMotion=performance.now();
   // Browser dispatch age only, never mix the handset and PC clocks.
   const age=lastMotion-t;
   if(age>=250){reset('运动事件积压，请保持网页在前台并重新连接。');return}
-  send([echo,++seq,t,angle,r.beta,r.gamma,r.alpha,g.x,g.y,g.z,age<0?-1:age])
+  send([echo,++seq,t,angle,x,y,z,g.x,g.y,g.z,age<0?-1:age])
 }
 $('center').onclick=()=>send([echo,1]);
 $('connect').onclick=async()=>{
   const credential=token || $('pin').value.trim();
   if(!credential){$('guide').textContent='请输入电脑显示的 8 位配对码。';return}
+  // Freeze the mapping before starting; never switch axes underneath a live driver.
+  legacyAxis=needsMotion && $('legacyAxis').checked===true;
   $('connect').disabled=true;
   if(!window.isSecureContext){reset('当前浏览器没有安全上下文。请核对证书，换用支持 HTTPS 的浏览器。');return}
   let permitted=true;

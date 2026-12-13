@@ -61,6 +61,33 @@ internal static partial class Verification
             quick.AcceptPhone(Sample(512 + ++k * 16, target));
             Require(Math.Abs(quick.Angle - target) < .001 && quick.Preview == null, "每帧响应小幅快转、反转与停止");
         }
+        // A clockwise 60° sweep at 60 Hz followed by rest. The old screen-axis
+        // error integrated X=0; after centering it moved solely by gravity correction.
+        var oldAxis = new DriveSession(true);
+        var screenAxis = new DriveSession(true);
+        var uncentered = new DriveSession(true);
+        for (int ms = 0; ms <= 400; ms += 20)
+            foreach (var d in new[] { oldAxis, screenAxis, uncentered }) d.AcceptPhone(Sample(ms));
+        oldAxis.Center(true, default);
+        screenAxis.Center(true, default);
+        double oldAtStop = 0;
+        int catchup = -1;
+        for (int n = 1; n <= 133; n++)
+        {
+            double z = n <= 12 ? -300 : 0;
+            double physicalAngle = n <= 12 ? 5 * n - 2.5 : 60;
+            var f = Sample(400 + (int)Math.Round(n * 1000.0 / 60), physicalAngle) with
+                { Gyro = new Vec(0, 0, z) };
+            oldAxis.AcceptPhone(f with { Angle = 0 });
+            screenAxis.AcceptPhone(f);
+            uncentered.AcceptPhone(f);
+            Require(Math.Abs(screenAxis.Angle - physicalAngle) < .001 && uncentered.Preview == physicalAngle &&
+                uncentered.Angle == 0 && !uncentered.MaySend(true, default), "60° 急转、停止和预览输出隔离");
+            if (n == 13) oldAtStop = oldAxis.Angle;
+            if (n >= 13 && oldAxis.Angle >= 57 && catchup < 0) catchup = (int)Math.Round((n - 13) * 1000.0 / 60);
+        }
+        Require(oldAtStop < 21 && catchup > 400, "重现错轴时只靠重力追赶");
+        proof.Add($"60 Hz 模拟右转 60°：停下时原错轴 {oldAtStop:F1}°，再过 {catchup} ms 到达 57°；新轴同一帧 {screenAxis.Angle:F1}°。非真机延迟。");
         var meter = new PresentationMeter();
         for (int frame = 0; frame <= 60; frame++)
         {

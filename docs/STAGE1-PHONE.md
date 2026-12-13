@@ -4,7 +4,7 @@ Windows 11 x64 测试版。**没有手机也能照常用 G7 Pro。** 完整解�
 
 ## 第一次使用
 
-**设备页只定义来源，首页完成连接、启动、校准和回中。** 设备分配跨游戏共用并自动保存，游戏页还是只管角度、死区、白名单和映射。没有开启配对时不监听网络。上一个版本没有保存设备分配，升级后首次需要添加手机。
+**设备页只定义来源，首页完成连接、启动、校准和回中。** 设备分配跨游戏共用并自动保存，游戏页还是只管角度、死区、白名单和映射。没有开启配对时不监听网络。从没有保存设备分配的早期版本升级时，首次需要添加手机。
 
 1. 只用 G7 Pro 时，默认设置不变。首页「连接并启动 G7」→「60° 手持快速校准」→「一键回中」。
 2. 想用手机转向：在「设备与通道」点「＋ 添加设备」→「手机」，勾选「转向」。也想在手机看仪表和回中就同时勾选「仪表盘」。添加并保存。原有油刹和按键分配不会被改动。
@@ -27,6 +27,12 @@ Windows 11 x64 测试版。**没有手机也能照常用 G7 Pro。** 完整解�
 4. 不方便扫码时，手输二维码下的完整 HTTPS 地址和 8 位配对码。配对码首次成功后失效，最多尝试五次。二维码及复制的链接含本次连接凭据，别转发、公开截图或粘贴到在线服务。怀疑泄露就关闭配对再打开。
 5. 手机保持网页可见，若提示请手动保持亮屏。没有六轴数据时核对传感器权限和设备支持；可在「网络与证书」看样本序号、角速度和含重力加速度。手机切后台会主动断开。恢复后重连并手动回中，不能自动恢复旧舵角。
 
+## 手机转轴修正
+
+更新后关闭旧手机网页，重新扫码。默认使用屏幕法线 Z，即 DeviceMotion 的 rotationRate.gamma，**不是**表示设备姿态的 DeviceOrientation.alpha。手机屏幕朝向自己，顺时针为右，逆时针为左。先在未回中的安全预览里做一次左右转动：模型应该立刻随动，停止后不应缓慢追赶。若正常，不要改兼容设置。仅在确认旧浏览器将 Z 放在 alpha 时，才在手机连接页展开「转轴兼容设置」并勾选旧映射。连接期间不会根据晃动或重力自动换轴。
+
+实现依据：[Chromium Android 传感器读取](https://github.com/chromium/chromium/blob/8e53e44a1c369bc4a6d510e70995a979308ed278/services/device/generic_sensor/android/java/src/org/chromium/device/sensors/PlatformSensor.java#L319-L334)、[Blink 陀螺仪字段顺序](https://github.com/chromium/chromium/blob/8e53e44a1c369bc4a6d510e70995a979308ed278/third_party/blink/renderer/modules/device_orientation/device_motion_event_pump.cc#L160-L168)、[对应构造函数](https://github.com/chromium/chromium/blob/8e53e44a1c369bc4a6d510e70995a979308ed278/third_party/blink/renderer/modules/device_orientation/device_motion_event_rotation_rate.cc#L35-L37)；[iOS CoreMotion 物理转轴](https://github.com/WebKit/WebKit/blob/dd7a9ead4080ace80af12e293b87616b6b3eae36/Source/WebCore/platform/ios/WebCoreMotionManager.mm#L238-L243)、[WebKit 传入顺序](https://github.com/WebKit/WebKit/blob/dd7a9ead4080ace80af12e293b87616b6b3eae36/Source/WebCore/platform/ios/DeviceMotionClientIOS.mm#L120-L126)、[对应字段](https://github.com/WebKit/WebKit/blob/dd7a9ead4080ace80af12e293b87616b6b3eae36/Source/WebCore/dom/DeviceMotionData.h#L71-L85)。当前实现按 X、Y、Z 的顺序传递三个角速度，屏幕转向只积分 Z；桌面重力纠偏只在手动回中后生效。
+
 ## 首页转向响应怎么看
 
 - 手机按运动事件时间戳积分，传感器间隔约 16.7 ms 相当于约 60 Hz。网页事件等待是事件时间戳至脚本处理的时间，不含传感器内部延迟。收包间隔是电脑收到相邻样本的间隔，跳过样本是当前会话缺号及最新值覆盖的累计数，不等于网络丢包。传输积压时优先保留新姿态，不补播旧动作。
@@ -40,6 +46,7 @@ Windows 11 x64 测试版。**没有手机也能照常用 G7 Pro。** 完整解�
 **自动化覆盖**（模拟输入、真实本机 HTTPS/WSS 回环，不等于实机）：
 
 - [x] 添加、移除、逐通道改绑、旧配置兼容、保存重载、坏文件防护、油刹与按键四种开关组合、转向独用/仪表独用/兼用及远程回中权限。
+- [x] 60 Hz 模拟屏幕轴 60° 急转并停住，验证默认与旧式轴序、±450°、横向晃动不触发换轴、预览与输出隔离。该模拟不测真实端到端延迟。
 - [x] 快速反向与停住、回中门槛与预览隔离、重复渲染时间戳、模拟 60/30 帧、传输背压和过期事件。
 - [x] G7 Pro 校准、通道拆分、同一轮只读一次手柄、多个手柄拒绝、退出先归中再停服务最后释放。
 - [x] 实体网卡候选、虚拟/TUN/Clash/WSL/VM/VPN 等名称和类型过滤、同子网校验。Windows 还检查系统报告的硬件标志。

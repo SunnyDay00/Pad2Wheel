@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const html = readFileSync(join(__dirname, '../../desktop-v1/Phone/index.html'), 'utf8');
 const source = html.match(/<script>([\s\S]+?)<\/script>/)[1];
-async function simulate(steering,dashboard=true) {
+async function simulate(steering,dashboard=true,legacy=false) {
   const fields = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], {style:{},value:''}]));
   let sock, tick, n=0, hidden, disconnected=false, awake=false, requested=0;
   const events = {}, packets = [];
@@ -25,7 +25,10 @@ async function simulate(steering,dashboard=true) {
       send(value){packets.push(value)}close(){disconnected=true}}
   };
   vm.runInNewContext(steering ? source : source.replace("const needsMotion=true;", "const needsMotion=false;"), ctx);
+  assert.equal(fields.compat.hidden,!steering);
+  fields.legacyAxis.checked=legacy;
   await fields.connect.onclick();
+  fields.legacyAxis.checked=!legacy; // changing the hidden input cannot switch a live session
   sock.onopen();assert.equal(packets.shift(),'fixture');
   const message = m=>sock.onmessage({data:JSON.stringify(m)});
   message({key:'fixture',steering,dashboard});
@@ -37,7 +40,7 @@ async function simulate(steering,dashboard=true) {
     message({echo:701,running:true});
     assert.equal(fields.angle.hidden,true);assert.equal(fields.center.hidden,true);
     assert.equal(fields.stats.hidden,true);assert.match(fields.msg.textContent,/回中/);
-    n=500;events.devicemotion({timeStamp:200,rotationRate:{alpha:-90,beta:4,gamma:5},accelerationIncludingGravity:{x:1,y:9.7,z:0}});
+    n=500;events.devicemotion({timeStamp:200,rotationRate:{alpha:4,beta:5,gamma:-90},accelerationIncludingGravity:{x:1,y:9.7,z:0}});
     assert.equal(disconnected,true);assert.match(fields.guide.textContent,/积压/);
     return;
   }
@@ -48,12 +51,27 @@ async function simulate(steering,dashboard=true) {
   if(steering) {
     assert.equal(fields.dial.style.transform,'rotate(-45deg)');
     assert.equal(requested,1);
-    function move(t){
-      n=t;events.devicemotion({timeStamp:t,rotationRate:{alpha:-90,beta:4,gamma:5},accelerationIncludingGravity:{x:1,y:9.7,z:0}})
+    function move(t,z=-90,x=4,y=5,gravity={x:1,y:9.7,z:0}){
+      const rotationRate=legacy?{alpha:z,beta:x,gamma:y}:{alpha:x,beta:y,gamma:z};
+      n=t;events.devicemotion({timeStamp:t,rotationRate,accelerationIncludingGravity:gravity});
+      return JSON.parse(packets.at(-1))[3];
     }
     move(100);sock.bufferedAmount=4096;move(150);move(200);sock.bufferedAmount=0;move(250);
     assert.deepEqual(JSON.parse(packets.at(-1)),[700,4,250,13.5,4,5,-90,1,9.7,0,0]);
-    move(500); assert.equal(disconnected,true);assert.equal(events.devicemotion,undefined);
+    let time=270;
+    const start=move(time,0,0,0);
+    const near=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-7,actual+' vs '+expected);
+    const step=(z,x=0,y=0,g)=>move(time+=1000/60,z,x,y,g);
+    // Physical +60 degree sweep: 12 samples at -300°/s then a stop. Inject
+    // simultaneous tilt/acceleration; neither can replace the screen-normal gyro.
+    for(let i=0;i<12;i++)step(-300,21,-14);
+    near(step(0),start+60);
+    for(let i=0;i<10;i++)near(step(0,125,-115,{x:3,y:9.3,z:0}),start+60);
+    for(let i=0;i<90;i++)step(300);
+    near(step(0),start+60-450);
+    for(let i=0;i<90;i++)step(-300);
+    near(step(0),start+60);
+    move(time+251); assert.equal(disconnected,true);assert.equal(events.devicemotion,undefined);
   } else {
     assert.equal(requested,0);assert.equal(events.devicemotion,undefined);assert.equal(fields.dial.style.transform,'');
     n=80;tick();assert.deepEqual(JSON.parse(packets.pop()),[700,0]);
@@ -61,4 +79,4 @@ async function simulate(steering,dashboard=true) {
   }
   assert.equal(awake,false);assert.equal(fields.dial.hidden,true);
 }
-(async()=>{await simulate(true);await simulate(false);await simulate(true,false);console.log('PASS: shipped HTML / sensor integration across dropped sends / dashboard / recenter / wake lock / disconnect')})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{await simulate(true);await simulate(false);await simulate(true,false);await simulate(true,true,true);console.log('PASS: shipped HTML / gamma Z + legacy alpha / +60 and ±450 / no tilt cross-talk / sensor integration across dropped sends / dashboard / recenter / wake lock / disconnect')})().catch(e=>{console.error(e);process.exitCode=1});
