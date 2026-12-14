@@ -15,12 +15,15 @@ internal sealed partial class MainWindow
     {
         "com" => p.Address, "hid" => "HID " + p.Address[..6], _ => "本机桥接 " + Short(p.Address)
     };
+    private static string AuxiliarySummary(DeviceMap map) =>
+        map.Buttons == Source.None ? "未分配" : "沿用主按键";
+
     private string Assignment(Role role)
     {
         if (Map[role] == Source.External)
             return string.Join(" + ", Map.Hardware.Routes.Where(r => r.Role == role)
                 .Select(r => r.Device == Link.XInput ? "手柄扳机" : Short(r.Device, 14)).Distinct());
-        if (role == Role.Auxiliary) return "沿用主按键";
+        if (role == Role.Auxiliary) return AuxiliarySummary(Map);
         return Map[role] == Source.None && role != Role.Steering ? "关闭" : DeviceName(Map[role]);
     }
     private ComboBox Choices(string[] names, int index = 0)
@@ -70,12 +73,19 @@ internal sealed partial class MainWindow
                 window.Close();
             }), 551, 5, 111, 38);
         }
-        Add(body, Action("去首页连接  ›", () => { window.Close(); Navigate("home"); }), 523, 465, 201, 42);
+        bool saved = draft?.Dirty != true && Work.Hardware.Ports.Length != 0;
+        if (!saved) Add(body, Text("先登记并保存分配，再到底座连接。", 14, colors.Muted), 24, 475, 474, 31);
+        Add(body, Action(saved ? "去底座连接  ›" : "返回编辑", () =>
+        {
+            window.Close();
+            if (saved) Navigate("home");
+        }), 523, 465, 201, 42);
         window.ShowDialog();
     }
 
     private void ProbePorts()
     {
+        if (!engine.Busy && draft?.Dirty==true) { Banner("请先保存或放弃设备草稿，再连接并确认外设。"); return; }
         if (engine.Busy && engine.State.ExternalIssue is string issue)
         {
             var confirm = Dialog("外设连接",535,241);

@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Controls;
 
 namespace G7Pro;
@@ -6,13 +7,16 @@ internal sealed partial class MainWindow
 {
     private void AddGlobalGrip()
     {
-        var box = Panel(canvas, 25, 494, 1336, 134);
+        var box = Panel(canvas, 42, 476, 1516, 119);
+        StretchPanel(box,.19);
+        AnchorY((FrameworkElement)box.Parent,.48);
         Add(box, Text("握把反馈", 22, strong:true), 23, 16, 285);
         Setting(box, "默认启用短震", "每款游戏可以单独覆盖", 60, store.Settings.GripFeedback,
-            enabled => UpdateSettings(store.Settings with { GripFeedback = enabled }, true));
-        Add(box, Text("仅向已分配、可确认的单只 XInput 手柄发送短震。不改游戏自身的震动设置。", 15), 345, 26, 956, 35);
+            enabled => UpdateSettings(store.Settings with { GripFeedback = enabled }, true),281);
+        Add(box, Text("仅向已分配、可确认的单只 XInput 手柄发送短震。不改游戏自身的震动设置。", 15), 403, 26, 1063, 35);
         Add(box, Text("目前支持《地平线 4》换挡与打滑。游戏数据输出填 127.0.0.1:31364，可与手机仪表同时使用。", 14, colors.Muted),
-            345, 65, 957, 54);
+            403, 65, 1063, 54);
+        Lower(box,16,.095);
     }
 
     private void AddGripOverride(Canvas box, GameProfile game)

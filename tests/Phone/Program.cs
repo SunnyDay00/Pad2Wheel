@@ -52,6 +52,8 @@ namespace G7Pro
             TestPorts();
             List<string> proof = [];
             TestDraft();
+            TestPit();
+            TestPalette();
             TestChanges();
             TestProviderContract();
             TestRace();
@@ -233,7 +235,10 @@ namespace G7Pro
                     await Write(stale, $"[{stuck},0]");
                     await Task.Delay(270, ct);
                     await Write(stale, $"[{stuck},0]");
-                    for(int i=0;i<11 && host.Connected;i++)
+                    // Keep stale traffic coming well past the initial echo expiry, but
+                    // don't schedule a client write at the exact 2 s server cutoff:
+                    // racing the reset can throw before Expect checks the actual code.
+                    for (int i = 0; i < 8 && host.Connected; i++)
                     {
                         await Task.Delay(200, ct);
                         if (host.Connected) await Write(stale, $"[{stuck},0]");

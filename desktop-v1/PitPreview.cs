@@ -91,6 +91,15 @@ internal sealed partial class MainWindow
         Check(ReferenceEquals(configured, Work) && !Map.UsesPhone, "draft isolation");
         Shot("04-roles");
         Press("graph");
+        Press("unlink-Steering-0");
+        Check(Work.Steering == Source.None, "explicit disconnect");
+        Press("undo");
+        Check(ReferenceEquals(configured, Work), "undo disconnect");
+        Press("roles");
+        Press("redo");
+        Check(Work.Steering == Source.None, "redo across view");
+        Press("graph");
+        Press("undo");
         Press("undo");
         Check(draft.Error != null, "undo missing");
         Press("reset");
@@ -105,5 +114,60 @@ internal sealed partial class MainWindow
         VerifyPage("home", preview with { Preview = null, Fresh = false, MotionReady = false, ExternalIssue = "踏板中断" });
         Check(!homeCenter.IsEnabled && angle.Text == "—", "lost source not gated");
         Shot("07-paused");
+        VerifyPage("fh4", new Telemetry("未启动"));
+        Shot("08-game");
+        VerifyPage("settings", new Telemetry("未启动"));
+        Shot("09-settings");
+        Check(colors.Palette.Key == "apex-dark", "default livery");
+        hotkeyField.Text = "V";
+        foreach (var livery in PitPalette.Choices)
+        {
+            Press("theme-" + livery.Key);
+            Check(colors.Palette == livery && PitPalette.Resolve(new Profiles(store.Root).Settings) == livery &&
+                hotkeyField.Text == "V" && store.Settings.Hotkey != "V", "theme selection altered hotkey or failed to persist");
+            Check(Equals(titleBar.Tag, livery), "header palette stale");
+            Shot("theme-" + livery.Key + "-settings");
+            VerifyPage("home", preview);
+            Check(gauge.Angle == 18.4 && preview.Live == false, "color change affected preview");
+            Shot("theme-" + livery.Key + "-wheel");
+            VerifyPage("settings", new Telemetry("未启动"));
+            hotkeyField.Text = "V";
+        }
+        Press("theme-mono-light");
+        VerifyPage("home", preview);
+        Shot("10-day");
+        VerifyPage("devices", new Telemetry("未启动"));
+        Shot("11-day-links");
+        // Explicitly measure the same root with several client sizes and content
+        // densities. This is a layout assertion, not a native DPI-switch test.
+        var outer = (FrameworkElement)Content;
+        var nav = navigation;
+        foreach (string name in new[] { "home", "devices", "fh4", "settings" })
+        {
+            VerifyPage(name, preview);
+            Check(ReferenceEquals(outer, Content) && ReferenceEquals(nav, navigation), "window shell replaced");
+            foreach (double scale in new[] { 1, 1.25, 1.5 })
+                foreach (var (width, height) in new[] { (1440, 900), (1600, 900), (1920, 1080), (1366, 768), (1280, 1024) })
+                {
+                    var client = new Size(width / scale, height / scale);
+                    outer.Measure(client);
+                    outer.Arrange(new Rect(client));
+                    outer.UpdateLayout();
+                    var visible = canvas.TransformToAncestor(outer).TransformBounds(new Rect(canvas.RenderSize));
+                    Check(visible.Left >= -.1 && visible.Right <= client.Width + .1 && visible.Top >= 63.9 &&
+                        Math.Abs(visible.Bottom - client.Height) < .2, name + " viewport bounds: " + visible);
+                    foreach (var child in canvas.Children.OfType<CutPanel>())
+                    {
+                        Check(Canvas.GetLeft(child) >= 42 && Canvas.GetLeft(child) + child.ActualWidth <= 1558.1 &&
+                            Canvas.GetTop(child) + child.ActualHeight <= canvas.Height + .1, "card clipping: " + name);
+                    }
+                    if (name == "home")
+                    {
+                        var parent = (Canvas)gauge.Parent;
+                        Check(Math.Abs(Canvas.GetLeft(gauge) + gauge.ActualWidth / 2 - parent.ActualWidth / 2) < .1 &&
+                            Math.Abs(Canvas.GetTop(gauge) + gauge.ActualHeight / 2 - parent.ActualHeight / 2) < .1, "pivot");
+                    }
+                }
+        }
     }
 }

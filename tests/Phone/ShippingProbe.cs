@@ -61,6 +61,10 @@ internal static partial class Verification
                     Call(editor,"Stage",next);
                 }
                 Wire("","","Steering",0);
+                Call(editor,"Undo");
+                Require((bool)Get(editor,"CanRedo") && !((bool)Get(editor,"Dirty")),"shipping editor undo");
+                Call(editor,"Redo");
+                Require(Get(Get(editor,"Value"),"Steering").ToString()=="Phone","shipping editor redo");
                 Wire("","","Dashboard",0);
                 Wire(p.Identity.Id,changed?"gas":"travel","Pedals",1);
                 Require(Get(editor,"Error")!=null,"shipping draft missing second pedal");

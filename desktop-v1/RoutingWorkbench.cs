@@ -16,9 +16,45 @@ internal sealed partial class MainWindow
     private Role focusRole = Role.Steering;
     private Pin wire;
     private readonly Dictionary<string, Pin> sourceSelections = [];
-    private readonly List<(Role role, TextBlock label)> roleStatus = [];
+    private readonly List<(Role role, TextBlock label, bool changed, bool incomplete)> roleStatus = [];
+    private readonly List<FrameworkElement> routeCues = [];
+    private DeviceMap beforeEdit;
+    private string historyCue;
+
+    // One low-cost compositor fade on the changed sockets, never on a card,
+    // frame, live value or hit target. There is no timer or delayed action.
+    private void CueRoute(Canvas host, double x, double y, double width, double height, bool round)
+    {
+        if (!IsActive || !SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast) return;
+        var mark = new Border
+        {
+            BorderBrush = colors.Accent, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(round ? width / 2 : 2),
+            IsHitTestVisible = false, Opacity = 0
+        };
+        Add(host, mark, x, y, width, height);
+        routeCues.Add(mark);
+        mark.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(.92, 0, TimeSpan.FromMilliseconds(310))
+        {
+            FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop
+        });
+    }
+
+    private void StopCues()
+    {
+        foreach (var mark in routeCues) mark.BeginAnimation(OpacityProperty, null);
+        routeCues.Clear();
+    }
+
+    private void DrawEdit(DeviceMap before, string history = null)
+    {
+        beforeEdit = before;
+        try { Rebuild(); }
+        finally { beforeEdit = null; }
+        historyCue = history;
+        RefreshDevices(Snapshot);
+    }
     private double sourceOffset, slotsOffset;
-    private readonly List<FrameworkElement> editControls = [];
+    private Button saveDraft;
     private bool inDiagram;
     private string pendingFocus;
     private TextBlock draftNote;
@@ -26,11 +62,12 @@ internal sealed partial class MainWindow
 
     private void Stage(DeviceMap next)
     {
-        if (Locked) throw new InvalidOperationException("请先在底座安全停止并关闭配对。");
+
+        var before = Work;
         draft.Stage(next);
         editingSource = null;
         wire = null;
-        Rebuild();
+        DrawEdit(before);
     }
 
     private bool LeaveDraft()
@@ -46,6 +83,7 @@ internal sealed partial class MainWindow
     private void ReviewDraft()
     {
         var pending = draft;
+        if (Locked) { Banner("保存前请在底座停止并关闭配对。"); return; }
         if (pending.Error != null) { Banner(pending.Error); return; }
         var popup = Dialog("保存分配  /  核对变化", 760, 536);
         var body = (Canvas)popup.Content;
@@ -65,8 +103,8 @@ internal sealed partial class MainWindow
         }
         if (items.Children.Count == 0) items.Children.Add(Text("仅更新设备库，当前输出分配不变。", 16, colors.Muted));
         Add(body, Scroller(items), 24, 130, 702, 310);
-        PitAction(body, "返回编辑", popup.Close, 441, 464, 135);
-        PitAction(body, "确认保存", () =>
+        Identify(PitAction(body, "返回编辑", popup.Close, 441, 464, 135), "back-review");
+        Identify(PitAction(body, "确认保存", () =>
         {
             pending.Commit(store, Locked);
             popup.Close();
@@ -74,63 +112,52 @@ internal sealed partial class MainWindow
             inspectorOpen = false;
             wire = editingSource = null;
             Rebuild();
-        }, 588, 464, 143, 44, true);
+        }, 588, 464, 143, 44, true), "confirm-save");
+        if (verifying && IsVisible) { popup.Owner = this; popup.WindowStartupLocation = WindowStartupLocation.CenterOwner; }
         popup.ShowDialog();
     }
 
     private void Devices()
     {
+        if (draft != null && !draft.Dirty && !ReferenceEquals(draft.Original, Map)) draft = null;
         draft ??= new RoutingDraft(Map) { Diagram = inDiagram };
-        editControls.Clear(); roleStatus.Clear();
+        roleStatus.Clear();
+        historyCue = null;
         PitTitle("02", "设备与通道", "在这里分配来源，连接和校准在底座。");
-        sessionCaption.Width = 380;
-        editControls.Add(PitAction(canvas, "常用预设  ▾", Presets, 606, 31, 147, 46));
-        void Switch(bool diagram)
-        {
-            inDiagram = draft.Diagram = diagram;
-            inspectorOpen = false; editingSource = null;
-            wire = null;
-            pendingFocus = diagram ? "graph" : "roles";
-            Rebuild();
-        }
-        Button Tab(string text, bool diagram, int x)
-        {
-            var btn = PitAction(canvas, text, () => Switch(diagram), x, 31, 167, 46);
-            btn.Foreground = draft.Diagram == diagram ? colors.Accent : colors.Muted;
-            btn.BorderBrush = draft.Diagram == diagram ? colors.Accent : colors.Edge;
-            Identify(btn, diagram ? "graph" : "roles");
-            return btn;
-        }
-        Tab("按用途编辑", false, 782);
-        Tab("连线编辑", true, 951);
-        var lib = PitAction(canvas, "设备库   " + (DeviceMap.Supported.Count(Work.Has) + Work.Hardware.Ports.Length), LibraryPanel, 1147, 31, 180, 46);
-        var add = PitAction(canvas, "＋  添加设备", AddDevice, 1340, 31, 218, 46, true);
-        editControls.AddRange([lib, add]);
-        PitAction(canvas, "生效中的三轴与 14 键", ShowOutputs, 1306, 728, 252, 38);
+        sessionCaption.Width = 489;
+        PitAction(canvas, "常用预设  ▾", Presets, 757, 34, 136, 41);
+        var toggle = PitAction(canvas, "", SwitchView, 914, 34, 198, 41);
+        Identify(toggle, draft.Diagram ? "roles" : "graph");
+        toggle.ToolTip = draft.Diagram ? "切换到按用途编辑" : "切换到连线编辑";
+        AutomationProperties.SetName(toggle, (string)toggle.ToolTip);
+        toggle.Background = colors.Recess;
+        toggle.BorderBrush = colors.Edge;
+        var mode = new Canvas { Width = 183, Height = 35 };
+        toggle.Content = mode;
+        Add(mode, Text("连线编辑", 15, draft.Diagram ? colors.Ink : colors.Muted, strong: true), 18, 6, 94, 24);
+        Add(mode, SwitchTrack(draft.Diagram), 120, 7, 44, 22);
+        PitAction(canvas, "设备库   " + (DeviceMap.Supported.Count(Work.Has) + Work.Hardware.Ports.Length), LibraryPanel, 1140, 34, 173, 41);
+        PitAction(canvas, "＋  添加设备", AddDevice, 1330, 31, 228, 47, true);
         if (draft.Diagram) DrawBoard();
         else RoleRail();
         if (draft.Diagram && editingSource != null) SourceInspector(editingSource);
         else if (!draft.Diagram || inspectorOpen) Inspector();
+        var bar = Panel(canvas, 42, 730, 1516, 72);
+        AnchorY((FrameworkElement)bar.Parent);
         draftNote = Text("", 15, colors.Muted);
-        Add(canvas, draftNote, 42, 731, 792, 72);
-        var undo = PitAction(canvas, "撤销上一步", () => { draft.Undo(); wire = editingSource = null; inspectorOpen = false; Rebuild(); }, 867, 746, 137);
-        var reset = PitAction(canvas, "放弃草稿", () => { draft.Reset(); wire = editingSource = null; inspectorOpen = false; Rebuild(); }, 1016, 746, 121);
-        var save = PitAction(canvas, "保存分配", ReviewDraft, 1149, 746, 143, 44, true);
-        Identify(undo, "undo"); Identify(reset, "reset"); Identify(save, "save");
-        undo.IsEnabled = reset.IsEnabled = draft.Dirty;
-        save.IsEnabled = draft.Dirty && draft.Error == null && !Locked;
-        PitAction(canvas, "返回底座   ›", () => Navigate("home"), 1306, 772, 252, 38);
-        if (draft.Diagram)
-        {
-            canvas.Background = Brushes.Transparent;
-            canvas.PreviewKeyDown += (_, e) =>
-            {
-                if (e.Key == Key.Escape && (wire != null || inspectorOpen || editingSource != null))
-                {
-                    e.Handled = true; wire = editingSource = null; inspectorOpen = false; pendingFocus = "graph"; Rebuild();
-                }
-            };
-        }
+        draftNote.TextWrapping = TextWrapping.NoWrap;
+        Add(bar, draftNote, 24, 24, 932, 28);
+        var reset = PitAction(bar, "放弃草稿", () => History(0), 965, 15, 118, 42);
+        reset.Background = reset.BorderBrush = Brushes.Transparent;
+        var undo = PitAction(bar, "撤销", () => History(-1), 1104, 15, 94, 42);
+        var redo = PitAction(bar, "重做", () => History(1), 1207, 15, 94, 42);
+        saveDraft = PitAction(bar, "保存分配", ReviewDraft, 1324, 13, 170, 46, true);
+        Identify(undo, "undo"); Identify(redo, "redo"); Identify(reset, "reset"); Identify(saveDraft, "save");
+        undo.ToolTip = "撤销上一步  Ctrl+Z"; redo.ToolTip = "重做  Ctrl+Y";
+        reset.IsEnabled = draft.CanUndo || draft.CanRedo;
+        undo.IsEnabled = draft.CanUndo;
+        redo.IsEnabled = draft.CanRedo;
+        saveDraft.IsEnabled = draft.Dirty && draft.Error == null && !Locked;
         var id = pendingFocus;
         pendingFocus = null;
         if (id != null && !verifying)
@@ -140,6 +167,52 @@ internal sealed partial class MainWindow
             {
                 if (current == canvas && FindById(current, id) is FrameworkElement element) element.Focus();
             }, System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+    }
+
+    private void SwitchView()
+    {
+        inDiagram = draft.Diagram = !draft.Diagram;
+        ClearSelection(draft.Diagram ? "roles" : "graph");
+    }
+
+    private void History(int step)
+    {
+        if (step < 0 && !draft.CanUndo || step > 0 && !draft.CanRedo) return;
+        var before = Work;
+        if (step < 0) draft.Undo();
+        else if (step > 0) draft.Redo();
+        else draft.Reset();
+        // Keep the role inspector open; undo should not move the entire graph.
+        wire = editingSource = null;
+        pendingFocus = step < 0 && draft.CanUndo ? "undo" : step > 0 && draft.CanRedo ? "redo" :
+            draft.CanRedo ? "redo" : draft.CanUndo ? "undo" : draft.Diagram ? "roles" : "graph";
+        DrawEdit(before, step < 0 ? "已撤销" : step > 0 ? "已重做" : "已放弃草稿");
+    }
+    private void ClearSelection(string id)
+    {
+        inspectorOpen = false;
+        wire = editingSource = null;
+        pendingFocus = id;
+        Rebuild();
+    }
+    private void PitKeyDown(object sender, KeyEventArgs e)
+    {
+        if (page != "devices" || draft == null) return;
+        if (cancelPointer != null)
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; CancelPointer(); }
+            return;
+        }
+        if (e.Key == Key.Escape && (wire != null || inspectorOpen || editingSource != null))
+        {
+            e.Handled = true;
+            ClearSelection("roles");
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.Z or Key.Y)
+        {
+            e.Handled = true;
+            History(e.Key == Key.Z ? -1 : 1);
         }
     }
 
@@ -184,18 +257,24 @@ internal sealed partial class MainWindow
     {
         var rail = Panel(canvas, 42, 112, 480, 601);
         PitSection(rail, "01", "驾驶输入");
-        Add(rail, Text("vJoy 设备 1", 15, colors.Muted), 342, 27, 125, 30);
-        int y = 71;
+        StretchPanel(rail);
+        var output = PitAction(rail, "vJoy 轴键  ›", ShowOutputs, 324, 18, 128, 39);
+        output.Background = output.BorderBrush = Brushes.Transparent;
+        output.ToolTip = "查看生效中的 3 轴与 14 键";
+        int y = 77;
+        int rowIndex = 0;
         foreach (var role in driveRoles)
         {
             if (role == Role.Dashboard)
             {
                 Add(rail, new Border { Background = colors.Edge }, 27, y + 5, 424, 1);
                 Add(rail, Text("显示设备   /   不占用轴或按键", 15, colors.Muted), 29, y + 18, 383, 30);
+                foreach (var leaf in rail.Children.OfType<FrameworkElement>().TakeLast(2)) AnchorY(leaf, .78);
                 y += 54;
             }
             bool active = focusRole == role;
             var row = PitAction(rail, RoleName(role), () => PickRole(role), 16, y, 448, 78);
+            AnchorY(row, (rowIndex++ + .4) / 5);
             row.Padding = new Thickness(0);
             Identify(row, "role-" + role);
             row.BorderBrush = active ? colors.Accent : Brushes.Transparent;
@@ -209,7 +288,9 @@ internal sealed partial class MainWindow
             sub.ToolTip = Description(role);
             Add(content, sub, 77, 41, 321, 26);
             var badge = Text("", 14, colors.Muted, align: TextAlignment.Right);
-            roleStatus.Add((role, badge));
+            bool Affected(DeviceMap prior) => RoutingDraft.Sockets.Any(s => s.Role == role && s.Changed(prior, Work));
+            roleStatus.Add((role, badge, Affected(draft.Original), role == Role.Pedals && draft.Error != null));
+            if (beforeEdit != null && Affected(beforeEdit)) CueRoute(content, 8, 12, 59, 51, false);
             Add(content, badge, 247, 14, 151, 26);
             Add(content, Text("›", 24, active ? colors.Accent : colors.Muted), 413, 20, 19, 34);
             y += 84;
@@ -217,7 +298,7 @@ internal sealed partial class MainWindow
     }
     private string Description(Role role)
     {
-        if (Work[role] == Source.None) return role == Role.Auxiliary ? "沿用主按键" : role == Role.Steering ? "请选择来源" : "未分配";
+        if (Work[role] == Source.None) return role == Role.Auxiliary ? AuxiliarySummary(Work) : role == Role.Steering ? "请选择来源" : "未分配";
         string src = Work[role] == Source.External ? string.Join(" + ", Work.Hardware.Routes.Where(r => r.Role == role)
             .Select(b => b.Device == Link.XInput ? "手柄扳机" : b.Device).Distinct()) : DeviceName(Work[role]);
         return role switch { Role.Steering => src + "  →  X", Role.Pedals => src + "  →  Y / Z", _ => src };
@@ -228,18 +309,21 @@ internal sealed partial class MainWindow
     private void RefreshDevices(Telemetry view)
     {
         if (page != "devices" || draft == null) return;
-        foreach (var b in editControls) if (b.IsEnabled == Locked) b.IsEnabled = !Locked;
-        foreach (var (role, label) in roleStatus)
+        bool stale = !ReferenceEquals(draft.Original, Map);
+        saveDraft.IsEnabled = draft.Dirty && !stale && draft.Error == null && !Locked;
+        foreach (var (role, label, changed, incomplete) in roleStatus)
         {
             var state = RoutingDraft.State(Work, role, view, phoneHost?.Connected == true, phoneHost?.HasPaired == true);
-            if (role == Role.Pedals && draft.Error != null) state = ("分配不完整", "bad");
+            if (changed) state = ("草稿", "warn");
+            if (incomplete) state = (draft.Diagram ? "待连线" : "分配不完整", "bad");
             Set(label, state.Label, StateBrush(state.Tone));
         }
-        string note = Locked ? "分配已锁定。请在底座安全停止并关闭配对后再修改。" :
+        string note = stale ? "底座配置已变更，请放弃旧草稿后重新分配。" :
+            Locked ? "可编辑草稿。保存前请在底座停止并关闭配对，返回这里继续。" :
             wire != null ? "已选  " + PinName(wire) + "   →   选择高亮的兼容通道。再点来源或取消可退出。" :
             draft.Error ?? (store.InvalidDevices ? "原设备配置无效，未启用。请重新分配并确认保存。" :
             (Work.UsesPad ? "需一只 XInput 手柄" : "无需 XInput 手柄") + (Work.CanStart ? "" : "   ·   尚未指定转向"));
-        Set(draftNote, (draft.Dirty ? "● 未保存草稿   /   尚未生效" : "当前生效的分配") + "\n" + note,
+        Set(draftNote, (historyCue == null ? "" : historyCue + "   ·   ") + (draft.Dirty ? "●  草稿未保存" : "当前生效") + "   /   " + note,
             draft.Error != null || store.InvalidDevices ? colors.Bad : Locked || draft.Dirty ? colors.Warm : colors.Muted);
     }
 }

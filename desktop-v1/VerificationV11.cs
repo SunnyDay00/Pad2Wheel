@@ -238,7 +238,7 @@ internal static partial class Verification
                 Rect sidebarBounds = sidebar.TransformToAncestor(viewport).TransformBounds(new Rect(sidebar.RenderSize));
                 Require(headerBounds == new Rect(0, 0, dip.Width, 64) &&
                     sidebarBounds.Width>0 && sidebarBounds.Bottom<=64 && sidebarBounds.Right<=dip.Width, "顶栏导航可见 " + page + "/" + dpi);
-                Require(bounds.Left >= (page is "fh4" or "ets2"?216:0) && bounds.Top >= 64, "工作区与导航和标题无重叠");
+                Require(bounds.Left >= -0.01 && bounds.Top >= 63.99, "工作区与导航和标题无重叠");
                 var statusBounds = status.TransformToAncestor(viewport).TransformBounds(new Rect(status.RenderSize));
                 var statusText = new FormattedText(status.Text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
                     new Typeface(status.FontFamily, status.FontStyle, status.FontWeight, status.FontStretch),

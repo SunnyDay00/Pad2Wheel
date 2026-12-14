@@ -8,7 +8,6 @@ using System.Windows.Controls;
 using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Shell;
 using System.Windows.Threading;
@@ -26,7 +25,7 @@ internal sealed partial class MainWindow : Window
     private readonly bool verifying;
     private Grid shell;
     private Border titleBar, navigation;
-    private Viewbox workspace;
+    private PitViewport workspace;
     private string page = "home";
     private string selected;
     private bool closing, clearing;
@@ -48,42 +47,9 @@ internal sealed partial class MainWindow : Window
     private const int HotkeyId = 0x1F61;
     private static readonly FontFamily Digits = new("Bahnschrift");
 
-    private static readonly ControlTemplate ButtonFrame = (ControlTemplate)XamlReader.Parse("""
-        <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button">
-          <Grid>
-            <Border Name="Shape" CornerRadius="4" SnapsToDevicePixels="True" Background="{TemplateBinding Background}"
-                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"/>
-            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
-          </Grid>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Shape" Property="BorderThickness" Value="2"/></Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Shape" Property="BorderThickness" Value="2"/><Setter TargetName="Shape" Property="BorderBrush" Value="#5499CD"/></Trigger>
-            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55"/></Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-        """);
+    private static ControlTemplate ButtonFrame => (ControlTemplate)Templates[nameof(ButtonFrame)];
 
-    private static readonly ControlTemplate ChecklistFrame = (ControlTemplate)XamlReader.Parse("""
-        <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="CheckBox">
-          <Grid Background="Transparent">
-            <Border Name="Box" Width="17" Height="17" CornerRadius="2" HorizontalAlignment="Left"
-                    Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"/>
-            <Path Name="Tick" Visibility="Hidden" HorizontalAlignment="Left" Width="11" Height="10" Margin="3,0,0,0"
-                  Stretch="Uniform" Stroke="White" StrokeThickness="2" Data="M 1 5 L 4 8 L 10 1"/>
-          </Grid>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
-              <Setter TargetName="Tick" Property="Stroke" Value="{Binding RelativeSource={RelativeSource TemplatedParent},Path=Foreground}"/>
-              <Setter TargetName="Box" Property="BorderBrush" Value="{Binding RelativeSource={RelativeSource TemplatedParent},Path=Foreground}"/>
-            </Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Box" Property="BorderBrush" Value="#5499CD"/>
-              <Setter TargetName="Box" Property="BorderThickness" Value="2"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-        """);
+    private static ControlTemplate ChecklistFrame => (ControlTemplate)Templates[nameof(ChecklistFrame)];
     internal MainWindow(Profiles profiles, bool forVerification = false)
     {
         verifying = forVerification;
@@ -98,9 +64,13 @@ internal sealed partial class MainWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
-        WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0) });
+        WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 58, ResizeBorderThickness = new Thickness(5), GlassFrameThickness = new Thickness(1), UseAeroCaptionButtons = false, CornerRadius = new CornerRadius(0) });
         FontFamily = new FontFamily("Microsoft YaHei UI");
         Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/G7Pro.ico"));
+        StateChanged += (_,_)=>SyncChrome();
+        SourceInitialized += (_,_)=>ApplyFrame(this,colors.Light);
+        PreviewKeyDown += PitKeyDown;
+        Deactivated += (_,_) => { CancelPointer(); StopCues(); };
         Rebuild();
         Route();
         timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(33) };
@@ -108,26 +78,28 @@ internal sealed partial class MainWindow : Window
         if (!forVerification)
         {
             timer.Start();
-            SourceInitialized += (_, _) =>
-            {
-                hook = (HwndSource)PresentationSource.FromVisual(this);
-                hook.AddHook(WindowMessage);
-                Register();
-            };
-            Loaded += (_, _) => FitWorkingArea();
-            DpiChanged += (_, _) => Dispatcher.InvokeAsync(FitWorkingArea, DispatcherPriority.Loaded);
             Closing += InterceptClose;
-            Closed += (_, _) =>
-            {
-                timer.Stop();
-                SubscribeRendering(false);
-                if (hook is not null)
-                {
-                    UnregisterHotKey(hook.Handle, HotkeyId);
-                    hook.RemoveHook(WindowMessage);
-                }
-            };
         }
+        // The isolated Windows pointer fixture uses the same real monitor sizing.
+        // It never takes a global hotkey or starts the engine.
+        SourceInitialized += (_, _) =>
+        {
+            hook = (HwndSource)PresentationSource.FromVisual(this);
+            hook.AddHook(WindowMessage);
+            if(!forVerification)Register();
+        };
+        Loaded += (_, _) => FitWorkingArea();
+        DpiChanged += (_, _) => Dispatcher.InvokeAsync(FitWorkingArea, DispatcherPriority.Loaded);
+        Closed += (_, _) =>
+        {
+            timer.Stop();
+            SubscribeRendering(false);
+            if (hook is not null)
+            {
+                if(hotkeyRegistered)UnregisterHotKey(hook.Handle, HotkeyId);
+                hook.RemoveHook(WindowMessage);
+            }
+        };
     }
 
     internal (FrameworkElement TitleBar, FrameworkElement Navigation, TextBlock OutputState) VerifyShell =>
@@ -161,40 +133,23 @@ internal sealed partial class MainWindow : Window
 
     private void Rebuild()
     {
+        CancelPointer();
+        StopCues();
         SubscribeRendering(false);
         if (page != "home") pairingOpen = false;
         else if (pairingOpen) detailsOpen=false;
-        colors = new Colorset(store.Settings.Light);
+        colors = new Colorset(store.Settings);
+        trace?.Recolor(colors);
         Background = colors.Canvas;
         Foreground = colors.Ink;
+        road = null;
         gauge = null;
         if (trace?.Parent is Canvas oldHost) oldHost.Children.Remove(trace);
         if (page != "home" || !Snapshot.Running) trace = null;
         matchLabel = null;
         drawnFrame = lastVisualTick = 0;
-        bool gamePage = page is not ("home" or "devices" or "settings");
-        bool wide = page is "home" or "devices";
-        canvas = new Canvas { Width = wide ? 1600 : 1384, Height = wide ? 824 : 946, ClipToBounds = true };
-        workspace = new Viewbox
-        {
-            Stretch = Stretch.Uniform,
-            VerticalAlignment = VerticalAlignment.Top, Child = canvas
-        };
-        shell = new Grid { Background = colors.Canvas, ClipToBounds = true };
-        shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(64) });
-        shell.RowDefinitions.Add(new RowDefinition());
-        shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(gamePage ? 216 : 0) });
-        shell.ColumnDefinitions.Add(new ColumnDefinition());
-        titleBar = Header();
-        var games = gamePage ? GameList() : new Border();
-        Grid.SetColumnSpan(titleBar, 2);
-        Grid.SetRow(games, 1);
-        Grid.SetRow(workspace, 1);
-        Grid.SetColumn(workspace, 1);
-        shell.Children.Add(titleBar);
-        shell.Children.Add(games);
-        shell.Children.Add(workspace);
-        Content = shell;
+        reflow = null;
+        canvas = new Canvas { Width=1600,Height=824,ClipToBounds=true };
         if (page == "home") Home();
         else if (page == "settings") Settings();
         else if (page == "devices") Devices();
@@ -204,73 +159,8 @@ internal sealed partial class MainWindow : Window
             if (game is null) { page = "home"; Home(); }
             else Profile(game);
         }
+        Present();
         Refresh();
-    }
-
-    private Border Header()
-    {
-        var header = new DockPanel { Background = colors.Panel };
-        header.MouseLeftButtonDown += (_, args) =>
-        {
-            if (args.ClickCount == 2) ToggleSize();
-            else if (args.ButtonState == MouseButtonState.Pressed)
-            {
-                try { DragMove(); }
-                catch (InvalidOperationException) { }
-            }
-        };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 14, 0) };
-        DockPanel.SetDock(actions, Dock.Right);
-        header.Children.Add(actions);
-        outputState = Text("", 13, colors.Muted);
-        outputState.VerticalAlignment=VerticalAlignment.Center;
-        outputState.TextWrapping=TextWrapping.NoWrap;
-        outputState.Width=175;
-        actions.Children.Add(outputState);
-        void AddControl(string label, string tip, Action run)
-        {
-            var button = Action(label, run, chrome: true, tip: tip);
-            button.Width = 40;
-            button.Height = 34;
-            button.Margin = new Thickness(2, 0, 0, 0);
-            actions.Children.Add(button);
-        }
-        AddControl("◐", "切换深浅主题", () => UpdateSettings(store.Settings with { Light = !store.Settings.Light }, true));
-        AddControl("−", "最小化", () => WindowState = WindowState.Minimized);
-        AddControl("□", "最大化或还原", ToggleSize);
-        AddControl("×", "安全退出", Close);
-
-        var branding = new DockPanel { Margin = new Thickness(19, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
-        branding.Children.Add(new PathIcon(colors.Accent, "M 0,15 L 9,2 H 16 L 7,15 Z M 10,15 L 19,2 H 26 L 17,15 Z M 20,15 L 29,2 H 36 L 27,15 Z")
-            { Width = 35, Height = 15, Margin = new Thickness(0, 0, 10, 0) });
-        var brand = Text("PAD2WHEEL", 25, digits: true, strong: true);
-        brand.FontStyle = FontStyles.Italic;
-        brand.TextWrapping = TextWrapping.NoWrap;
-        brand.Margin = new Thickness(0, 0, 14, 0);
-        branding.Children.Add(brand);
-        DockPanel.SetDock(branding, Dock.Left);
-        header.Children.Add(branding);
-        var tabs = new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center };
-        foreach (var (caption,id) in new[]{("通用体感底座","home"), ("设备与通道","devices"), ("游戏配置",selected),("全局设置与安全","settings")})
-        {
-            bool active = id == selected ? store.Games.Any(g=>g.Id==page) : page == id;
-            var tab = Action(caption,()=>{ if(!active) Navigate(id); },chrome:true);
-            tab.FontSize=17;
-            tab.Width=144; tab.Height=56;
-            tab.Foreground=active ? colors.Ink : colors.Muted;
-            tabs.Children.Add(new Border { Child=tab,BorderThickness=new Thickness(0,3,0,3),
-                BorderBrush=Brushes.Transparent, Background=Brushes.Transparent });
-            if(active)
-            {
-                var wrap=(Border)tabs.Children[tabs.Children.Count-1];
-                wrap.BorderThickness=new Thickness(0,0,0,3);
-                wrap.BorderBrush=colors.Accent;
-            }
-        }
-        navigation=new Border {Child=new Viewbox {Child=tabs,StretchDirection=StretchDirection.DownOnly}};
-        header.Children.Add(navigation);
-        return new Border { BorderBrush = colors.Edge, BorderThickness = new Thickness(0, 0, 0, 1), Child = header };
     }
 
     private void ToggleSize()
@@ -279,90 +169,94 @@ internal sealed partial class MainWindow : Window
         if (WindowState == WindowState.Normal) FitWorkingArea();
     }
 
-    private Border GameList()
+    private void ChooseGame()
     {
-        var dock = new DockPanel();
-        var menu = new StackPanel();
-        var games = Text("游戏配置", 12, colors.Muted);
-        games.Margin = new Thickness(22, 24, 0, 8);
-        menu.Children.Add(games);
-        foreach (GameProfile game in store.Games)
+        var dialog=Dialog("选择游戏",544,487);
+        var body=(Canvas)dialog.Content;
+        var stack=new StackPanel();
+        foreach(var game in store.Games)
         {
-            string label = game.Id == "fh4" ? "⚑   地平线 4" : game.Id == "ets2" ? "▤   欧卡 2" : "◇   " + game.Name;
-            var item = Action(label, () => Navigate(game.Id), page == game.Id, nav: true, tip: game.Name);
-            item.Content = Text(label, 15, item.Foreground, strong: true);
-            ((TextBlock)item.Content).TextWrapping = TextWrapping.NoWrap;
-            item.Height = 56;
-            menu.Children.Add(item);
+            var item=Action(game.Name,()=>{dialog.Close();Navigate(game.Id);},page==game.Id,nav:true,tip:game.Name);
+            item.Height=46;
+            item.Margin=new Thickness(0,0,0,6);
+            item.Content=Text(Short(game.Name,30),16,item.Foreground,strong:true);
+            stack.Children.Add(item);
         }
-        var add = Action("＋   添加新游戏", AddGame, nav: true);
-        add.Height = 56;
-        menu.Children.Add(add);
-        dock.Children.Add(new ScrollViewer { Content = menu, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
-        return new Border { Background = colors.Recess, BorderBrush = colors.Edge, BorderThickness = new Thickness(0, 0, 1, 0), Child = dock };
+        Add(body,Scroller(stack),24,72,496,328);
+        PitAction(body,"＋ 添加新游戏",()=>{dialog.Close();AddGame();},340,420,180);
+        dialog.ShowDialog();
     }
 
     private void Navigate(string target)
     {
-        if (page == "devices" && target != page && !LeaveDraft()) return;
+        if (page=="devices" && page!=target)
+        {
+            if(draft?.CanUndo != true && draft?.CanRedo != true) draft=null;
+            inspectorOpen=false;
+            wire=editingSource=null;
+        }
         if (target != page) detailsOpen = false;
         page = target;
         Rebuild();
     }
 
-    private void TitleAt(string title, string description)
+    private Button Option(string title, Action choose, bool selectedOption)
     {
-        Add(canvas, Text(title, 34, strong: true), 25, 20, 900, 48);
-        Add(canvas, Text(description, 13, colors.Muted), 28, 70, 1080, 22);
-    }
-
-    private Button Candidate(string text)
-    {
-        var button = Action(text, () => { }, tip: "待目标机测稳后开放");
-        button.IsEnabled = false;
-        ToolTipService.SetShowOnDisabled(button, true);
+        var button = Action(title, choose);
+        if (selectedOption)
+        {
+            button.Background = colors.Recess;
+            button.Foreground = button.BorderBrush = colors.Accent;
+            button.FontWeight = FontWeights.Bold;
+            AutomationProperties.SetName(button, title + "  已选");
+        }
         return button;
     }
 
-    private void Setting(Canvas parent, string title, string explanation, int y, bool current, Action<bool> apply)
+    private void Setting(Canvas parent, string title, string explanation, int y, bool current, Action<bool> apply,int end=640)
     {
-        Add(parent, Text(title, 14, strong: true), 20, y + 3, 232);
-        Add(parent, Text(explanation, 12, colors.Muted), 20, y + 28, 265);
-        bool state = current;
-        var switcher = Action(current ? "开" : "关", () => { }, current, tip: title);
-        switcher.Click += (_, _) =>
+        Add(parent, Text(title, 14, strong: true), 25, y + 3, end-48);
+        Add(parent, Text(explanation, 12, colors.Muted), 25, y + 29, end-48);
+        var switcher = Action("", () => apply(!current), chrome: true, tip: title);
+        switcher.Padding = new Thickness(0);
+        switcher.Content = SwitchTrack(current);
+        AutomationProperties.SetName(switcher, title + (current ? "，已开启" : "，已关闭"));
+        Add(parent, switcher, end, y+4, 67, 35);
+    }
+
+    private FrameworkElement SwitchTrack(bool on)
+    {
+        var body = new Canvas { Width = 44, Height = 22 };
+        Add(body, new Border
         {
-            bool next = !state;
-            try
-            {
-                apply(next);
-                state = next;
-                switcher.Content = state ? "开" : "关";
-                switcher.Background = state ? colors.Accent : colors.Recess;
-                switcher.Foreground = state ? colors.SelectedInk : colors.Ink;
-            }
-            catch (Exception error) { Banner(error.Message); }
-        };
-        Add(parent, switcher, 240, y, 51, 30);
+            CornerRadius = new CornerRadius(11),
+            Background = on ? colors.Solid : colors.Edge
+        }, 0, 0, 44, 22);
+        Add(body, new System.Windows.Shapes.Ellipse
+            { Fill = on ? colors.SelectedInk : colors.Ink }, on ? 25 : 3, 3, 16, 16);
+        return body;
     }
 
     private void Profile(GameProfile game)
     {
         bool forza = game.Id == "fh4";
         bool truck = game.Id == "ets2";
-        TitleAt(game.Name, forza ? "Steam 版  /  ForzaHorizon4.exe" : truck
+        PitTitle("03",Short(game.Name,22), forza ? "Steam 版  /  ForzaHorizon4.exe" : truck
             ? "eurotrucks2.exe  /  待目标机首次绑定验收" : game.Process.Length > 0 ? game.Process : "请在游戏配置里选择主程序");
+        sessionCaption.Width=465;
+        var chooser=PitAction(canvas,"游戏列表  ▾",ChooseGame,696,35,142,43);
+        Identify(chooser,"choose-game");
+        PitAction(canvas,"＋ 添加游戏",AddGame,850,35,137,43);
         if (Profiles.IsCustom(game.Id))
         {
-            Add(canvas, Action("修改名称与程序", () => EditGame(Find(game.Id))), 933, 42, 138, 43);
+            Add(canvas, Action("修改名称与程序", () => EditGame(Find(game.Id))), 1040, 35, 182, 43);
             var remove = Action("删除配置", () => ConfirmRemoveGame(game.Id));
             remove.MouseEnter += (_, _) => { remove.Foreground = colors.Bad; remove.BorderBrush = colors.Bad; };
             remove.MouseLeave += (_, _) => { remove.Foreground = colors.Ink; remove.BorderBrush = colors.Edge; };
-            Add(canvas, remove, 1081, 42, 108, 43);
+            Add(canvas, remove, 1234, 35, 125, 43);
         }
-        Add(canvas, Action("导出 JSON 配置", () => Export(game)), 1199, 42, 162, 43);
-        Canvas environment = Panel(canvas, 25, 101, 1336, 98);
+        Add(canvas, Action("导出 JSON 配置", () => Export(game)), 1371, 35, 187, 43);
+        Canvas environment = Panel(canvas, 42, 112, 1516, 89);
         (string title, string value)[] statuses =
         [
             ("Steam 输入", forza ? game.SteamInputOff ? "已手动确认关闭" : "请核对仅本游戏关闭" : "按各游戏设置"),
@@ -373,68 +267,72 @@ internal sealed partial class MainWindow : Window
         ];
         for (int i = 0; i < statuses.Length; i++)
         {
-            int x = 24 + 262 * i;
-            if (i > 0) Add(environment, new Border { Background = colors.Edge }, x - 21, 20, 1, 60);
-            Add(environment, Text(statuses[i].title, 15, strong: true), x, 20, 236);
+            int x = 30 + 299 * i;
+            if (i > 0) Add(environment, new Border { Background = colors.Edge }, x - 22, 17, 1, 55);
+            Add(environment, Text(statuses[i].title, 15, strong: true), x, 12, 255);
             if (i == 0 && forza)
             {
                 Add(environment, Action(game.SteamInputOff ? "已手动确认关闭" : "核对后确认已关闭",
                     () => SaveGame(Find(game.Id) with { SteamInputOff = !Find(game.Id).SteamInputOff }),
-                    tip: "Steam 游戏属性 → 控制器 → 禁用 Steam 输入。这里只记录确认。"), x, 49, 171, 32);
+                    tip: "Steam 游戏属性 → 控制器 → 禁用 Steam 输入。这里只记录确认。"), x, 41, 190, 34);
                 continue;
             }
             TextBlock status = Text(statuses[i].value, 13, colors.Muted);
-            Add(environment, status, x, 54, 236);
+            Add(environment, status, x, 45, 263, 42);
             if (i == 1) diagnosticLabel = status;
             else if (i == 2) hatsLabel = status;
             else if (i == 3) racingLabel = status;
             else if (i == 4) matchLabel = status;
         }
-        Canvas tuning = Panel(canvas, 25, 214, 793, 706, true);
+        Canvas tuning = Panel(canvas, 42, 217, 849, 585);
+        StretchPanel(tuning);
         Add(tuning, Text("转向手感", 22, strong: true), 23, 22, 180);
-        Add(tuning, Text("驾驶中改手感，摆正并松开输入后生效", 13, colors.Muted), 450, 69, 320);
+        Add(tuning, Text("驾驶中改手感，摆正并松开输入后生效", 13, colors.Muted, align: TextAlignment.Right), 416, 69, 407);
         AddGripOverride(tuning, game);
-        Add(tuning, Action("自检", CheckEnvironment), 494, 20, 64, 35);
+        Add(tuning, Action("自检", CheckEnvironment), 497, 18, 71, 38);
         Add(tuning, Action(game.Allowed ? "白名单已开" : "加入白名单",
-            () => SaveGame(Find(game.Id) with { Allowed = !Find(game.Id).Allowed })), 568, 20, 95, 35);
-        Add(tuning, Action(selected == game.Id ? "已选为手动配置" : "设为手动配置",
-            () => SelectGame(game.Id), selected == game.Id), 673, 20, 97, 35);
+            () => SaveGame(Find(game.Id) with { Allowed = !Find(game.Id).Allowed })), 579, 18, 113, 38);
+        Add(tuning, Option(selected == game.Id ? "已选为手动配置" : "设为手动配置",
+            () => SelectGame(game.Id), selected == game.Id), 703, 18, 120, 38);
         Add(tuning, Text("满舵角度", 16, colors.Muted, strong: true), 24, 68, 210);
         int[] ranges = [360, 540, 720, 900];
         for (int i = 0; i < ranges.Length; i++)
         {
             int range = ranges[i];
-            Add(tuning, Action($"{range}°", () => SaveGame(Find(game.Id) with { Range = range }), game.Range == range),
-                24 + 187 * i, 101, 174, 41);
+            Add(tuning, Option($"{range}°", () => SaveGame(Find(game.Id) with { Range = range }), game.Range == range),
+                24 + 203 * i, 95, 192, 40);
         }
 
-        Add(tuning, Text("中心死区", 16, colors.Muted, strong: true), 24, 166, 235);
+        Add(tuning, Text("中心死区", 16, colors.Muted, strong: true), 24, 152, 235);
         var deadzone = Text($"±{game.Deadzone:F1}°", 22, colors.Accent, digits: true, align: TextAlignment.Right);
-        Add(tuning, deadzone, 641, 162, 120);
-        var slider = new Slider { Minimum = 0, Maximum = 8, Value = game.Deadzone, TickFrequency = 0.1, IsSnapToTickEnabled = true };
+        Add(tuning, deadzone, 701, 148, 120);
+        var slider = new Slider { Template=AdjustTemplate,Background=colors.Edge,Foreground=colors.Accent, Minimum = 0, Maximum = 8, Value = game.Deadzone, TickFrequency = 0.1, IsSnapToTickEnabled = true };
         AutomationProperties.SetName(slider, "中心死区");
-        Add(tuning, slider, 24, 203, 742, 33);
-        Add(tuning, Text("0°", 13, colors.Muted, digits: true), 24, 235, 36);
-        Add(tuning, Text("8°", 13, colors.Muted, digits: true), 740, 235, 31);
-        Add(tuning, new Border { Background = colors.Edge }, 24, 268, 742, 1);
-        Add(tuning, Text("转向曲线", 18, strong: true), 24, 297, 175);
+        Add(tuning, slider, 24, 182, 800, 33);
+        Add(tuning, Text("0°", 13, colors.Muted, digits: true), 24, 214, 36);
+        Add(tuning, Text("8°", 13, colors.Muted, digits: true), 800, 214, 27);
+        Add(tuning, new Border { Background = colors.Edge }, 24, 243, 800, 1);
+        Add(tuning, Text("转向曲线", 18, strong: true), 24, 261, 175);
         (string text, string key)[] curves = [("线性 1:1", "linear"), ("中心柔和", "soft"), ("快速响应", "quick")];
         for (int i = 0; i < curves.Length; i++)
         {
             var curve = curves[i];
-            Add(tuning, Action(curve.text, () => SaveGame(Find(game.Id) with { Curve = curve.key }), game.Curve == curve.key),
-                416 + 117 * i, 283, 112, 39);
+            Add(tuning, Option(curve.text, () => SaveGame(Find(game.Id) with { Curve = curve.key }), game.Curve == curve.key),
+                443 + 129 * i, 254, 123, 37);
         }
-        Canvas area = Panel(tuning, 24, 344, 742, 309, darkInset: true);
+        Canvas area = Panel(tuning, 24, 304, 800, 209, darkInset: true);
+        StretchPanel(area);
         Add(area, Text("方向盘输出", 12, colors.Muted), 15, 12, 145);
-        Add(area, Text("输入转角", 12, colors.Muted, align: TextAlignment.Right), 601, 12, 125);
+        Add(area, Text("输入转角", 12, colors.Muted, align: TextAlignment.Right), 657, 12, 125);
         Add(area, Text("+100%", 12, colors.Muted, digits: true), 12, 39, 48);
-        Add(area, Text("−100%", 12, colors.Muted, digits: true), 12, 256, 48);
+        Add(area, Text("−100%", 12, colors.Muted, digits: true), 12, 156, 48);
         var plot = new Plot(colors, true) { Profile = game };
-        Add(area, plot, 58, 44, 652, 221);
-        Add(area, Text($"−{game.Range / 2}°", 12, colors.Muted, digits: true), 42, 279, 70);
-        Add(area, Text("0°", 12, colors.Muted, digits: true), 375, 279, 40);
-        Add(area, Text($"+{game.Range / 2}°", 12, colors.Muted, digits: true, align: TextAlignment.Right), 653, 279, 73);
+        Add(area, plot, 58, 39, 710, 128);
+        Add(area, Text($"−{game.Range / 2}°", 12, colors.Muted, digits: true), 42, 179, 70);
+        Add(area, Text("0°", 12, colors.Muted, digits: true), 404, 179, 40);
+        Add(area, Text($"+{game.Range / 2}°", 12, colors.Muted, digits: true, align: TextAlignment.Right), 708, 179, 73);
+        Grow(plot);
+        Lower(area,156);
         slider.ValueChanged += (_, eventArgs) =>
         {
             deadzone.Text = $"±{eventArgs.NewValue:F1}°";
@@ -443,33 +341,38 @@ internal sealed partial class MainWindow : Window
             SaveGame(Find(game.Id) with { Deadzone = eventArgs.NewValue }, redraw: false);
         };
 
-        Add(tuning, Text(game.OwnRate ? "本游戏输出为自动，高频档待实机" : "输出频率沿用全局设置", 13, colors.Muted), 24, 671, 280);
-        Add(tuning, Action(game.OwnRate ? "切换为沿用全局" : "单独指定", () => SaveGame(Find(game.Id) with { OwnRate = !Find(game.Id).OwnRate })),
-            308, 662, 125, 33);
-        if (game.OwnRate)
-        {
-            Add(tuning, Action("自动", () => Banner("本游戏采用自动输出。"), true), 446, 662, 70, 33);
-            Add(tuning, Candidate("120 Hz"), 522, 662, 72, 33);
-            Add(tuning, Candidate("250 Hz"), 600, 662, 72, 33);
-        }
+        Add(tuning, Text(game.OwnRate ? "本游戏输出频率：自动" : "输出频率沿用全局设置", 13, colors.Muted), 24, 539, 280);
+        Add(tuning, Action(game.OwnRate ? "切换为沿用全局" : "本游戏固定自动", () => SaveGame(Find(game.Id) with { OwnRate = !Find(game.Id).OwnRate })),
+            308, 529, 151, 38);
+        Add(tuning, Text("当前仅支持随输入更新", 13, colors.Muted, align: TextAlignment.Right), 510, 539, 313, 27);
 
-        Canvas setup = Panel(canvas, 832, 214, 529, 706);
+        Lower(tuning,529);
+        Canvas setup = Panel(canvas, 909, 217, 649, 585);
+        StretchPanel(setup);
         SetupActions(setup, game);
+        foreach(FrameworkElement control in setup.Children)
+        {
+            double left=Canvas.GetLeft(control);
+            if(left>240)Canvas.SetLeft(control,left+120);
+            else if(control.Width>221 && Canvas.GetTop(control)!=148)control.Width+=120;
+        }
         var rows = GuideRow.Build(Map, forza);
-        var binding = new Canvas { Width = 509, Height = 257 + rows.Length * 45 };
+        var binding = new Canvas { Width = 623, Height = 257 + rows.Length * 45 };
         var fallback = new ScrollViewer { Content = binding, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        Add(setup, fallback, 0, 252, 529, 440);
+        Identify(fallback, "game-guide");
+        Add(setup, fallback, 0, 252, 649, 317);
+        Grow(fallback);
         Add(binding, Text("手动绑定参考", 18, strong: true), 24, 9, 285);
         Add(binding, Text(forza ? "游戏内打开「设置 → 控制 → 方向盘」" : truck
             ? "进入控制设置，选择方向盘并分别绑定三条轴" : "在游戏内选择虚拟方向盘并按顺序绑定", 13, colors.Muted),
             24, 63, 477);
         var count = Text("", 14, colors.Good, align: TextAlignment.Right);
         var progress = new ProgressBar { Minimum = 0, Maximum = rows.Length, Background = colors.Edge, Foreground = colors.Good, BorderThickness = new Thickness(0) };
-        Add(binding, count, 372, 26, 131);
-        Add(binding, progress, 25, 93, 477, 4);
+        Add(binding, count, 457, 14, 143);
+        Add(binding, progress, 25, 93, 580, 4);
         Add(binding, Text("游戏里的动作", 12, colors.Muted), 61, 117, 170);
-        Add(binding, Text("vJoy · 当前来源", 12, colors.Muted, align: TextAlignment.Right), 370, 117, 123);
+        Add(binding, Text("vJoy · 当前来源", 12, colors.Muted, align: TextAlignment.Right), 462, 117, 139);
         void Count()
         {
             int done = rows.Count(r => r.Checked(Find(game.Id)));
@@ -487,8 +390,8 @@ internal sealed partial class MainWindow : Window
             Add(binding, Text(rows[i].Action, 15), 100, y + 12, 133);
             var origin = Text(Short(row.Output.Display, 23), 14, row.Output.Assigned ? colors.Muted : colors.Warm, align: TextAlignment.Right);
             origin.ToolTip = row.Output.Display;
-            Add(binding, origin, 235, y + 12, 258);
-            Add(binding, new Border { Background = colors.Edge }, 25, y + 44, 478, 1);
+            Add(binding, origin, 235, y + 12, 366);
+            Add(binding, new Border { Background = colors.Edge }, 25, y + 44, 580, 1);
             check.Click += (_, _) =>
             {
                 var profile = Find(game.Id);
@@ -502,7 +405,7 @@ internal sealed partial class MainWindow : Window
         var help = rows.Any(r => !r.Output.Assigned) ? "有未分配项。若游戏要求必填，请添加来源或在游戏允许时保留键盘操作。" :
             forza ? "手动绑定后按键盘 X 保存；使用导入配置则按 Esc 返回。以游戏内自定义键位为准。" :
             "按游戏要求补齐其他按键。打勾仅代表手动核对，不会写入游戏。";
-        Add(binding, Text(help, 14, colors.Muted), 25, bottom, 460, 52);
+        Add(binding, Text(help, 14, colors.Muted), 25, bottom, 571, 52);
         if (game.Done != 0) Add(binding, Text("旧版勾选已保留为历史，请按动作重新核对。", 13, colors.Muted), 25, bottom+54, 460);
     }
 
@@ -536,17 +439,19 @@ internal sealed partial class MainWindow : Window
 
     private void Settings()
     {
-        TitleAt("全局设置与安全", "控制前台白名单、回中快捷键和体感服务");
-        Canvas app = Panel(canvas, 25, 101, 643, 378, true);
+        PitTitle("04","全局设置与安全","软件默认值   /   单个游戏可以单独指定反馈与输出设置");
+        PitAction(canvas,"环境与安装指引  ›",()=>SetupChecklist(),1340,31,218,47);
+        Canvas app = Panel(canvas, 42, 112, 750, 348);
         Add(app, Text("运行方式", 22, strong: true), 23, 22, 340);
         Setting(app, "白名单自动切换", "关闭自动切换后，只有选中的白名单游戏位于前台才输出", 69,
             store.Settings.AutoSwitch, value => UpdateSettings(store.Settings with { AutoSwitch = value }, true));
         Setting(app, "进游戏暂停画面刷新", "仪表画面暂停时，后台继续处理体感", 146,
             store.Settings.Freeze, value => UpdateSettings(store.Settings with { Freeze = value }, true));
-        Add(app, Text("全局回中快捷键", 16, strong: true), 20, 230, 250);
-        Add(app, Text("Ctrl + Alt +", 17, colors.Muted), 20, 277, 113);
-        var key = Input(store.Settings.Hotkey, "快捷键字母", 1);
-        Add(app, key, 130, 270, 75, 35);
+        Add(app, Text("全局回中快捷键", 16, strong: true), 25, 215, 250);
+        Add(app, Text("Ctrl + Alt +", 17, colors.Muted), 25, 257, 113);
+        var key = hotkeyField = Input(store.Settings.Hotkey, "快捷键字母", 1);
+        Identify(key, "hotkey-input");
+        Add(app, key, 148, 248, 80, 39);
         Add(app, Action("保存", () =>
         {
             try
@@ -554,49 +459,61 @@ internal sealed partial class MainWindow : Window
                 string letter = key.Text.Trim().ToUpperInvariant();
                 if (!Profiles.ValidKey(letter)) { Banner("请填写 A 至 Z 的一个字母。"); return; }
                 if (!TryHotkey(letter)) { Banner("这个快捷键已被占用，原设置保留。"); Register(); return; }
-                UpdateSettings(store.Settings with { Hotkey = letter }, true);
+                UpdateSettings(store.Settings with { Hotkey = letter }, true, keepEntry: false);
             }
             catch (Exception error) { Register(); Banner(error.Message); }
-        }), 217, 270, 70, 35);
-        Add(app, Text("体感断流达到 250 毫秒时，方向回中、扳机松开。恢复数据后按提示回中。", 13, colors.Muted), 20, 324, 582, 42);
+        }), 242, 248, 92, 39);
+        Add(app, Text("体感断流达到 250 毫秒时，方向回中、扳机松开。恢复数据后按提示回中。", 13, colors.Muted), 25, 303, 692, 39);
 
-        Canvas appearance = Panel(canvas, 685, 101, 676, 183);
-        Add(appearance, Text("外观", 22, strong: true), 23, 22, 270);
-        Add(appearance, Action("深色 · 赛车座舱", () => UpdateSettings(store.Settings with { Light = false }, true), !store.Settings.Light),
-            23, 64, 178, 39);
-        Add(appearance, Action("浅色 · 冷银工作台", () => UpdateSettings(store.Settings with { Light = true }, true), store.Settings.Light),
-            212, 64, 184, 39);
-        Add(appearance, Text("两种配色共用同一个盘面、布局与按键。", 13, colors.Muted), 23, 124, 600);
+        Canvas appearance = Panel(canvas, 808, 112, 750, 166);
+        Add(appearance, Text("外观", 22, strong: true), 23, 16, 210);
+        Add(appearance, Text(colors.Palette.Label, 15, colors.Muted, align: TextAlignment.Right), 419, 20, 307, 29);
+        AppearanceOptions(appearance, 59, ApplyAppearance);
 
-        Canvas rates = Panel(canvas, 685, 299, 676, 180);
+        Canvas rates = Panel(canvas, 808, 294, 750, 166);
         Add(rates, Text("全局输出频率", 22, strong: true), 23, 22, 290);
-        Add(rates, Action("自动", () => Banner("自动随实际输入更新。"), true), 23, 64, 106, 39);
-        Add(rates, Candidate("120 Hz"), 140, 64, 106, 39);
-        Add(rates, Candidate("250 Hz"), 257, 64, 106, 39);
-        Add(rates, Candidate("不设上限"), 374, 64, 110, 39);
-        Add(rates, Text("候选档位待实机。真实手柄回传频率通过实际采样计数。", 13, colors.Muted), 23, 125, 625);
+        Add(rates, Text("自动  ·  随新输入更新", 17, colors.Ready, strong: true), 23, 67, 635, 32);
+        Add(rates, Text("在底座的「波形与链路诊断」查看实际输出。手机采样率和画面帧率不是输出频率。", 14, colors.Muted), 23, 109, 702, 44);
 
+        StretchPanel(app,.48);
+        Lower(app,210,.38);
+        foreach(FrameworkElement control in app.Children.OfType<FrameworkElement>().Where(c=>Canvas.GetTop(c) is >=146 and <210))
+            AnchorY(control,.17);
+        StretchPanel(appearance,.24);
+        StretchPanel(rates,.24);
+        AnchorY((FrameworkElement)rates.Parent,.24);
+        Lower(appearance,59,.12);
+        Lower(rates,59,.12);
         AddGlobalGrip();
-        Canvas protection = Panel(canvas, 25, 642, 1336, 272);
+        Canvas protection = Panel(canvas, 42, 611, 1516, 191);
         Add(protection, Text("安全与恢复", 22, strong: true), 23, 21, 390);
         Add(protection, Text("读取使用微软原厂 Xbox 驱动。切到桌面或其他游戏时，方向盘自动回中并释放输出。", 15),
-            23, 63, 1270);
+            23, 58, 1074);
         Add(protection, Text("彻底卸载只移除本版本的手动采样服务及其运行文件。原厂驱动与 Windows 安全设置无须改动。", 14, colors.Muted),
-            23, 98, 1260);
+            23, 87, 1074);
         var master = new Canvas();
-        Add(protection,master,1015,0,310,242);
+        Add(protection,master,1159,46,323,95);
+        Add(protection,new Border { Background=colors.Edge },1138,24,1,143);
         AddIsolationMaster(master);
-        Add(protection, Action("恢复全局默认设置", ResetPreferences), 23, 149, 174, 39);
-        Add(protection, Action("彻底卸载体感服务", RemoveService), 209, 149, 174, 39);
-        Add(protection, Action("安全停止并退出", Close), 395, 149, 174, 39);
-        Add(protection, Action("环境与安装指引", () => SetupChecklist()), 581, 149, 174, 39);
+        Add(protection, Action("恢复全局默认设置", ResetPreferences), 23, 125, 177, 41);
+        Add(protection, Action("彻底卸载体感服务", RemoveService), 216, 125, 177, 41);
+        Add(protection, Action("安全停止并退出", Close), 409, 125, 177, 41);
+        StretchPanel(protection,.33);
+        AnchorY((FrameworkElement)protection.Parent,.67);
+        Lower(protection,125,.25);
+        AnchorY(master,.16);
         if (store.Skipped > 0)
-            Add(protection, Text($"已保留并跳过 {store.Skipped} 个无法识别的配置文件。", 14, colors.Warm), 23, 211, 1160);
+            Add(protection, Text($"已保留并跳过 {store.Skipped} 个无法识别的配置文件。", 14, colors.Warm), 631, 129, 461, 52);
     }
 
-    private void UpdateSettings(Preferences preferences, bool redraw)
+    private void UpdateSettings(Preferences preferences, bool redraw, bool keepEntry = true)
     {
-        store.Save(preferences); Route(); if (redraw) Rebuild();
+        string unfinished = page == "settings" && preferences.Hotkey == store.Settings.Hotkey &&
+            keepEntry ? hotkeyField?.Text : null;
+        store.Save(preferences);
+        Route();
+        if (redraw) Rebuild();
+        if (unfinished != null) hotkeyField.Text = unfinished;
     }
 
     private void ResetPreferences()
@@ -608,7 +525,7 @@ internal sealed partial class MainWindow : Window
         Add(body, Action("恢复", () =>
         {
             if (!TryHotkey("C")) { Register(); Banner("默认快捷键已被占用。"); return; }
-            UpdateSettings(new Preferences(Selected: selected), true);
+            UpdateSettings(new Preferences(Selected: selected), true, keepEntry: false);
             dialog.Close();
         }, true), 354, 153, 112, 37);
         dialog.ShowDialog();
@@ -665,6 +582,7 @@ internal sealed partial class MainWindow : Window
         if (Map.Steering == Source.External) { engine.Start(true,Map.Bind(null)); return; }
         if (!ServiceAccess.Admin)
         {
+            if(draft?.Dirty==true) { Banner("提权会重启软件，请先保存或放弃设备草稿。"); return; }
             try { ServiceAccess.RelaunchElevated("--start"); closing = true; Close(); }
             catch (Exception error) { Banner(Engine.Friendly(error)); }
             return;
@@ -800,6 +718,7 @@ internal sealed partial class MainWindow : Window
         if (gauge is null) return;
         if (store.Settings.Freeze && s.Live && !IsActive && !showSample)
         {
+            road?.Sample(null,false,false);
             Set(liveNote,"按设置暂停画面刷新；方向盘仍在输出。",colors.Muted);
             return;
         }
@@ -815,8 +734,9 @@ internal sealed partial class MainWindow : Window
         Set(outputRate, s.OutputRate > 0 ? $"{s.OutputRate:F1} Hz" : "—");
         Set(brake, Map.Pedals == Source.None ? "关闭" : s.Fresh ? $"{s.Brake / 255.0:P0}  ·  {s.Brake}" : "—");
         Set(throttle, Map.Pedals == Source.None ? "关闭" : s.Fresh ? $"{s.Throttle / 255.0:P0}  ·  {s.Throttle}" : "—");
-        PedalValue(brakeBar, s.Brake);
-        PedalValue(throttleBar, s.Throttle);
+        bool showPedals = s.Fresh && Map.Pedals != Source.None;
+        PedalValue(brakeBar, showPedals ? s.Brake : (byte)0);
+        PedalValue(throttleBar, showPedals ? s.Throttle : (byte)0);
         string note = s.Message;
         if (s.Running && s.Ambiguous) note = "多个手柄或插槽已变更，已暂停。请只保留一只 XInput 手柄并重新启动。";
         else if (s.Running && s.ExternalIssue != null) note = s.ExternalIssue + "。请点外设连接与校准重连，恢复后手动回中。";
@@ -827,12 +747,12 @@ internal sealed partial class MainWindow : Window
             note = phoneHost?.Connected == true ? "手机已连接。请启动，再将手机摆正停稳并回中。" : "先扫码连接手机，再启动、摆正、回中。";
         if (s.Running && s.Fresh && s.Stage == 4 && !s.Live && !s.ResumePending && s.Game.Length == 0)
             note = (note == "体感已恢复，方向盘已就绪。" ? "体感已恢复。" : "") +
-                "当前没有白名单游戏在前台。切回游戏，松开扳机即可续用。";
+                "当前没有白名单游戏在前台。切回游戏，松开已分配的输入即可续用。";
         if (s.Recenter && s.Fresh && phoneSteering && !s.Ambiguous && s.ExternalIssue == null)
-            note = (s.Preview.HasValue ? "仅预览，未输出。" : "基准失效，未输出。") +
+            note = (s.Preview.HasValue ? "" : "基准已失效。") +
                 (Map.UsesPad ? "摆正手机、静止半秒，松开按键和扳机。" : "摆正手机、静止半秒，松开已分配的输入。");
         if (s.Live && s.ExternalIssue==null && !s.Ambiguous) note = "vJoy 设备 1 正在输出 · " + (store.Games.FirstOrDefault(g=>g.Id==s.Game)?.Name ?? s.Game);
-        Set(liveNote, note, s.Recenter || s.ResumePending ? colors.Warm : colors.Muted);
+        Set(liveNote, note, s.ResumePending || s.Recenter && !s.Fresh ? colors.Warm : colors.Muted);
         liveNote.ToolTip = note;
         long now = Stopwatch.GetTimestamp();
         if (now != lastVisualTick && s.Running && (!phoneSteering || s.Stage == 4 || s.Preview.HasValue))
@@ -852,7 +772,7 @@ internal sealed partial class MainWindow : Window
         if (s.Live) return ("方向盘输出中", colors.Good);
         if (s.ResumePending || s.Stage == 4 && !s.Fresh) return ("保护暂停", colors.Warm);
         if (s.Stage != 4) return ("待校准", colors.Muted);
-        if (s.Game.Length > 0) return ("待命 · 松开扳机开始", colors.Warm);
+        if (s.Game.Length > 0) return (Map.Pedals == Source.Pad ? "待命 · 松开扳机开始" : "待命 · 松开输入开始", colors.Warm);
         return ("已就绪 · 切进游戏输出", colors.Ready);
     }
 
@@ -909,7 +829,25 @@ internal sealed partial class MainWindow : Window
             WindowStyle = WindowStyle.None, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = colors.Canvas, Foreground = colors.Ink
         };
-        var body = new Canvas { Background = colors.Panel };
+        var body = new Canvas { Background = colors.Panel, Width = width, Height = height };
+        // Fit all overlays (not only Add Game) to the owner's monitor. The
+        // caller still receives the original design canvas, including in previews.
+        var work = SystemParameters.WorkArea;
+        if (hook != null && TryMonitor(hook.Handle, out var info))
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            work.Width = (info.Work.Right - info.Work.Left) / dpi.DpiScaleX;
+            work.Height = (info.Work.Bottom - info.Work.Top) / dpi.DpiScaleY;
+        }
+        double scale = PitMetrics.DialogScale(work.Width, work.Height, width, height);
+        if (scale < 1)
+        {
+            host.Width = width * scale;
+            host.Height = height * scale;
+            body.LayoutTransform = new ScaleTransform(scale, scale);
+        }
+        AttachStyles(host, colors);
+        host.SourceInitialized += (_,_)=>ApplyFrame(host,colors.Light);
         host.Content = body;
         Add(body, Text(title, 21, strong: true), 23, 16, width - 70, 35);
         Add(body, Action("×", host.Close, chrome: true, tip: "关闭"), width - 50, 13, 33, 30);
@@ -951,7 +889,7 @@ internal sealed partial class MainWindow : Window
         {
             Content = title,
             FontFamily = FontFamily, FontWeight = primary ? FontWeights.Bold : FontWeights.SemiBold, FontSize = nav ? 15 : 13,
-            Background = primary ? colors.Accent : nav || chrome ? Brushes.Transparent : colors.Panel,
+            Background = primary ? colors.Solid : nav || chrome ? Brushes.Transparent : colors.Panel,
             Foreground = primary ? colors.SelectedInk : colors.Ink,
             BorderBrush = nav || chrome ? Brushes.Transparent : colors.Edge, Padding = nav ? new Thickness(22, 0, 6, 0) : new Thickness(5, 0, 5, 0),
             HorizontalContentAlignment = nav ? HorizontalAlignment.Left : HorizontalAlignment.Center,

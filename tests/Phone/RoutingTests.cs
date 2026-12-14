@@ -38,7 +38,29 @@ internal static partial class Verification
             Reject(()=>RoutingDraft.Preset(DeviceMap.Default,Source.Phone,false),"no virtual pedals invented");
             Require(RoutingDraft.Preset(DeviceMap.Default,Source.Phone,true).UsesPad,"phone and controller preset");
             d.Stage(d.Connect(phone,Role.Steering));
+            var single=d.Value;
+            d.Stage(d.Connect(new Pin(Source.G7),Role.Steering));
+            Require(!d.Dirty && d.CanUndo && d.Value == original,"manual restore clears dirty but retains undo");
+            d.Undo();
+            Require(d.Dirty && d.CanRedo && d.Value == single, "undo manual restoration");
+            d.Stage(d.Connect(phone,Role.Steering));
+            Require(d.CanRedo,"no-op must not destroy redo");
+            d.Redo(); Require(!d.Dirty && !d.CanRedo,"redo manual restore");
+            d.Reset();
+            d.Stage(single);
+            d.Undo();
+            Require(!d.Dirty&&d.CanRedo&&d.Value==original,"undo link to clean");
+            d.Diagram=true;
+            d.Redo();
+            Require(ReferenceEquals(single,d.Value)&&!d.CanRedo,"restore across views");
+            d.Stage(d.Unwire(Role.Steering,0));
+            Require(d.Value.Steering==Source.None,"disconnect selected cable");
+            d.Undo();
+            Require(d.CanRedo && d.Value.Steering==Source.Phone,"undo explicit disconnect");
+            Reject(()=>d.Stage(d.Connect(P("one"),Role.Steering)),"invalid edit");
+            Require(d.CanRedo,"invalid edit preserves history");
             d.Stage(d.Connect(phone,Role.Dashboard));
+            Require(!d.CanRedo,"new action clears stale redo");
             Require(d.Value.UsesPhone && d.Value.Steering==Source.Phone && d.Value.Dashboard==Source.Phone && d.Dirty,"phone fan-out");
             Require(sockets.Count(s=>s.IsOutput&&s.Origins(d.Value).Contains("@Phone"))==1,"dashboard is not vJoy output");
             Require(RoutingDraft.Replaced(original,d.Value).Single().StartsWith("X "),"manual steering replacement disclosure");
@@ -46,6 +68,11 @@ internal static partial class Verification
             d.Stage(d.Connect(P("gas"),Role.Pedals,1));
             Require(d.Error!=null&&!d.Value.Valid,"incomplete pedal pair stays a draft");
             Reject(()=>d.Commit(profile,false),"saving partial");
+            var noPedals = d.Value.Assign(Role.Pedals,Source.None);
+            Require(sockets.Single(s=>s.Changed(noPedals,d.Value)).Label=="油门","unconnected brake must not be marked changed");
+            Require(sockets.Count(s=>s.Changed(original,original.Assign(Role.Pedals,Source.None)))==2,"paired triggers change together");
+            Require(P("gas").Available(d.Value,Role.Pedals,1)&&!P("gas").Available(d.Value,Role.Pedals,2)&&
+                !P("gas").Available(d.Value,Role.Buttons,0)&&P("brake").Available(d.Value,Role.Pedals,2),"eligible actual endpoints only");
             Reject(()=>d.Stage(d.Connect(P("gas"),Role.Pedals,2)),"duplicate axis");
             Reject(()=>d.Stage(d.Connect(P("one"),Role.Steering)),"button steering");
             Reject(()=>d.Stage(d.Connect(P("brake"),Role.Dashboard)),"USB dashboard");
@@ -85,7 +112,7 @@ internal static partial class Verification
             Reject(()=>d.Commit(profile,true),"locked");
             var ready=d.Value;
             d.Reset();
-            Require(!d.Dirty&&ReferenceEquals(d.Value,original),"cancel across views");
+            Require(!d.Dirty&&!d.CanRedo&&ReferenceEquals(d.Value,original),"cancel across views");
             d.Stage(ready);
             d.Commit(profile,false);
             Reject(()=>d.Commit(profile,false),"stale editor");
@@ -95,6 +122,8 @@ internal static partial class Verification
             relink.Stage(relink.Unwire(Role.Pedals,1));
             relink.Stage(relink.Connect(P("gas"),Role.Pedals,1));
             Require(relink.Value.Valid && relink.Value.Hardware.Routes.Any(r=>r.Low==.1 && r.High==.98 && r.Reverse),"relink preserves original calibration");
+            Require(!relink.Dirty && relink.CanUndo && ReferenceEquals(relink.Value, persisted),
+                "relink returns to saved state despite route order");
             var s=new Telemetry("test",Running:true,MotionReady:true,ExternalIssue:"lost");
             Require(RoutingDraft.State(persisted,Role.Pedals,s,true,true).Tone=="warn"&&
                 RoutingDraft.State(persisted,Role.Steering,s,false,true).Label=="已断连"&&

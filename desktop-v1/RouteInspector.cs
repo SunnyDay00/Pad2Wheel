@@ -14,17 +14,33 @@ internal sealed partial class MainWindow
     private static string PinName(Pin p) => p.Kind != Source.External ? DeviceName(p.Kind) :
         (p.Device == Link.XInput ? "XInput" : p.Device) + " / " + p.Input + (p.Axis ? " · 轴" : " · 键");
 
-    private void LinkInput(Pin pin, Role role, int output)
+    private void LinkInput(Pin pin, Role role, int output, bool fromBoard = false)
     {
         var next = draft.Connect(pin, role, output);
         var replacements = RoutingDraft.Replaced(Work, next);
         if (replacements.Length > 0)
         {
-            if (verifying) throw new InvalidOperationException("不能在模拟模式下确认覆盖。");
-            string details = string.Join("\n", replacements.Take(5)) + (replacements.Length > 5 ? $"\n另有 {replacements.Length - 5} 项变更" : "");
-            if (MessageBox.Show(this, details + "\n\n将这些替换加入草稿？确认保存前不影响生效配置。",
-                "核对替换", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (verifying && !IsVisible) throw new InvalidOperationException("静态验收不应覆盖已有线路。");
+            var review = Dialog("确认替换来源", 628, 389);
+            var box = (Canvas)review.Content;
+            Add(box, Text("以下现有分配将被替换，仅加入草稿，保存前不影响输出。", 16), 24, 74, 572, 44);
+            var effects = new StackPanel();
+            foreach (var item in replacements)
+            {
+                var change = Text(item, 15, colors.Warm);
+                change.Margin = new Thickness(0, 3, 0, 8);
+                effects.Children.Add(change);
+            }
+            Add(box, Scroller(effects), 24, 123, 577, 174);
+            Identify(PitAction(box, "取消", review.Close, 308, 318, 123, 43), "cancel-replace");
+            Identify(PitAction(box, "替换到草稿", () => review.DialogResult = true, 445, 318, 157, 43, true), "confirm-replace");
+            if (verifying) { review.Owner = this; review.WindowStartupLocation = WindowStartupLocation.CenterOwner; }
+            if (review.ShowDialog() != true) return;
         }
+        // Keep an open channel inspector in place during a drag; only the
+        // selected role changes. Source inspection hands off to the destination.
+        if (fromBoard && editingSource != null) { inspectorOpen = true; editingSource = null; }
+        if (focusRole != role) slotsOffset = 0;
         focusRole = role;
         pendingFocus = draft.Diagram ? "target-" + role + "-" + (role == Role.Pedals ? output : 0) : "role-" + role;
         Stage(next);
@@ -36,24 +52,39 @@ internal sealed partial class MainWindow
         int w = compact ? 624 : 1017;
         var area = Panel(canvas, 1558 - w, 112, w, 601);
         var role = focusRole;
+        StretchPanel(area);
         PitSection(area, compact ? "03" : "02", RoleName(role));
         if (compact) PitAction(area, "返回总览", () => { inspectorOpen = false; wire = null; Rebuild(); }, w - 274, 17, 117, 38);
-        var remove = PitAction(area, "取消分配", () => Stage(Work.Assign(role, Source.None)), w - 147, 17, 123, 38);
-        remove.IsEnabled = Work[role] != Source.None && !Locked;
+        var remove = PitAction(area, "取消分配", () =>
+        {
+            if (role == Role.Pedals && Work.Hardware.Triggers &&
+                MessageBox.Show(this, "移除踏板也会断开 LT / RT 的辅助绑定。只改草稿，继续？", "取消分配",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            Stage(Work.Assign(role, Source.None));
+        }, w - 147, 17, 123, 38);
+        remove.IsEnabled = Work[role] != Source.None;
         Add(area, new Border { Background = colors.Edge }, 25, 71, w - 50, 1);
         var host = new Canvas();
         Add(area, host, 0, 76, w, 482);
-        editControls.Add(host);
+        Grow(host);
         int x = 24;
         foreach (var src in DeviceMap.Supported.Where(d => DeviceMap.Can(d, role)))
         {
-            var btn = PitAction(host, DeviceName(src) + (Work.Has(src) ? "" : " · 未添加"), () =>
-                LinkInput(new Pin(src), role, role == Role.Pedals ? 1 : 0), x, 7, 170, 42, Work[role] == src);
-            btn.IsEnabled = Work.Has(src) && Work[role] != src;
+            var btn = PitAction(host, (Work.Has(src) ? "" : "＋  ") + DeviceName(src), () =>
+            {
+                if (!Work.Has(src)) EditDevice(src);
+                else LinkInput(new Pin(src), role, role == Role.Pedals ? 1 : 0);
+            }, x, 7, 170, 42);
+            if (Work[role] == src)
+            {
+                btn.Content = "✓   " + DeviceName(src);
+                btn.Background = colors.Recess;
+                btn.Foreground = btn.BorderBrush = colors.Accent;
+            }
             if (!Work.Has(src))
             {
-                btn.ToolTip = "先用右上角「添加设备」登记来源。";
-                ToolTipService.SetShowOnDisabled(btn, true);
+                btn.Foreground = colors.Muted;
+                btn.ToolTip = "添加 " + DeviceName(src) + " 到设备库，并选择用途。";
             }
             x += 182;
         }
@@ -71,7 +102,12 @@ internal sealed partial class MainWindow
             _ => "辅助优先于手柄同号键；轴转按键需按下 % 高于释放 %。"
         };
         var candidates = RoutingDraft.Pins(Work).Where(p => p.Kind == Source.External && p.Supports(Work, role)).ToArray();
-        Add(host, Text("自定义外设", 16, Work[role] == Source.External ? colors.Accent : colors.Muted, strong: true), x, 16, w - x - 15, 28);
+        if (candidates.Length != 0)
+        {
+            bool assigned = Work[role] == Source.External;
+            Add(host, Text(assigned ? "✓  自定义外设" : "或在下方选择外设", 15, assigned ? colors.Accent : colors.Muted, strong: assigned),
+                x + 8, 16, w - x - 23, 28);
+        }
         Add(host, Text(note, 15, colors.Muted), 24, 67, w - 48, 49);
         if (candidates.Length == 0)
         {
@@ -81,11 +117,18 @@ internal sealed partial class MainWindow
                 Source.G7 => "G7 Pro 体感 → X 轴",
                 Source.Pad when pedals => "手柄 RT → Y 轴     /     手柄 LT → Z 轴",
                 Source.Pad => "手柄按键 → vJoy 键 1–14（同号辅助优先）",
-                _ => role == Role.Auxiliary ? "当前沿用主按键" : "当前未分配"
+                _ => role == Role.Auxiliary ? AuxiliarySummary(Work) : "当前未分配"
             };
-            Add(host, Text(assigned, 19, colors.Ink, strong: true), 24, 123, w - 48, 56);
-            Add(host, Text("还没有可用的外设输入。\n\n先添加设备并保存，再在底座连接、确认外设身份。" +
-                (role == Role.Auxiliary ? "\n使用 LT / RT 需先添加手柄并将踏板分配给外设。" : ""), 16, colors.Muted), 24, 201, w - 48, 174);
+            var path = Panel(host, 24, 127, w - 48, 147, darkInset: true);
+            AnchorY((FrameworkElement)path.Parent, .25);
+            Add(path, Symbol(role, colors.Accent), 24, 46, 54, 54);
+            Add(path, Text("当前分配", 14, colors.Muted), 96, 38, w - 179, 24);
+            Add(path, Text(assigned, 19, colors.Ink, strong: true), 96, 70, w - 178, 51);
+            var help = Text(role == Role.Auxiliary ? "使用 LT / RT 换挡，需先登记手柄并使用外设踏板。" :
+                "扩展来源需先登记并保存，再到底座连接并确认设备。", 15, colors.Muted);
+            Add(host, help, 24, 314, w - 239, 72);
+            PitAction(host, "＋  添加设备", AddDevice, w - 186, 303, 159, 42);
+            Lower(host, 300, .5);
             return;
         }
         Add(host, Text("用途 / 输出", 14, colors.Muted), 25, 121, 112, 27);
@@ -96,7 +139,9 @@ internal sealed partial class MainWindow
         var stack = new StackPanel();
         var scroll = Scroller(stack);
         Add(host, scroll, 21, 151, w - 42, 275);
-        scroll.Loaded += (_, _) => scroll.ScrollToVerticalOffset(slotsOffset);
+        Grow(scroll);
+        double offset = slotsOffset;
+        scroll.Loaded += (_, _) => scroll.ScrollToVerticalOffset(offset);
         scroll.ScrollChanged += (_, e) => { if (e.VerticalChange != 0 && scroll.IsLoaded) slotsOffset = e.VerticalOffset; };
         foreach (int target in role == Role.Steering ? new[] { 0 } : Enumerable.Range(1, keys ? 14 : 2))
         {
@@ -120,6 +165,7 @@ internal sealed partial class MainWindow
                 binding == null ? "选择输入   ▾" : Short(PinName(candidates.First(p => p.Device == binding.Device && p.Input == binding.Input)), compact ? 16 : 50) + "  ▾",
                 () => { }, 120, y, w - 351 - shift, 43, linking);
             Identify(input, "slot-" + role + "-" + target);
+            input.IsEnabled = !linking || wire.Available(Work, role, target);
             input.ToolTip = binding == null ? "选择设备和输入" : binding.Device + " / " + binding.Input;
             input.Click += (_, _) =>
             {
@@ -133,19 +179,21 @@ internal sealed partial class MainWindow
             if (binding != null)
             {
                 var pin = candidates.First(p => p.Device == binding.Device && p.Input == binding.Input);
-                var rev = new CheckBox { IsChecked = binding.Reverse, IsEnabled = pin.Axis && pin.Device != Link.XInput, VerticalAlignment = VerticalAlignment.Center };
+                var rev = new CheckBox { Template = ChecklistFrame, BorderBrush = colors.Muted, Foreground = colors.Accent, Background = colors.Recess, IsChecked = binding.Reverse, IsEnabled = pin.Axis && pin.Device != Link.XInput, VerticalAlignment = VerticalAlignment.Center };
                 AutomationProperties.SetName(rev, caption + "反向");
                 rev.Click += (_, _) => { pendingFocus = "slot-" + role + "-" + target; Stage(draft.Replace(binding with { Reverse = rev.IsChecked == true })); };
                 Add(row, rev, w - 207 - shift, y + 13, 24, 23);
                 if (pin.Axis && !pedals)
                     PitAction(row, keys ? "阈值" : "行程", () => AxisOptions(binding), w - 176 - shift, y, 63, 42);
                 var drop = PitAction(row, "×", () => Stage(draft.Unwire(role, target)), w - 108 - shift, y, 40, 42);
+                drop.ToolTip = "移除" + caption + "分配";
                 AutomationProperties.SetName(drop, "移除" + caption);
             }
             Add(row, new Border { Background = colors.Edge }, 2, row.Height - 1, w - 69, 1);
         }
         Add(host, Text(role == Role.Auxiliary ? "外设踏板可释放手柄 LT / RT 用作换挡。取消额外分配后沿用主按键。" :
             "修改先进入草稿，点「保存分配」核对后生效。", 14, colors.Muted), 24, 434, w - 48, 47);
+        Lower(host, 434);
     }
     private void PinMenu(Button anchor, IEnumerable<Pin> items, Action<Pin> select)
     {
@@ -156,6 +204,10 @@ internal sealed partial class MainWindow
             MaxHeight = 396,
             MaxWidth = 680
         };
+        AttachStyles(popup, colors);
+        popup.Background = colors.Panel;
+        popup.Foreground = colors.Ink;
+        popup.BorderBrush = colors.Edge;
         foreach (var group in items.GroupBy(p => p.Device))
         {
             var parent = new MenuItem { Header = group.Key == Link.XInput ? "XInput 手柄" : group.Key.Replace("_", "__") };

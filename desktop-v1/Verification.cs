@@ -145,7 +145,7 @@ internal static partial class Verification
         Require(added.Executable == second && added.Name == "换盘后游戏" && added.Range == 900, "修改名称和程序时沿用原设置");
 
         var gamePage = (Canvas)window.VerifyPage(added.Id, health);
-        var upperActions = gamePage.Children.OfType<Button>().Where(button => Canvas.GetTop(button) == 42).OrderBy(Canvas.GetLeft).ToArray();
+        var upperActions = gamePage.Children.OfType<Button>().Where(button => Canvas.GetTop(button) == 35 && Canvas.GetLeft(button)>=1040).OrderBy(Canvas.GetLeft).ToArray();
         Require(upperActions.Select(button => button.Content).SequenceEqual(new[] { "修改名称与程序", "删除配置", "导出 JSON 配置" }) &&
             upperActions.Zip(upperActions.Skip(1)).All(pair => Canvas.GetLeft(pair.First) + pair.First.Width < Canvas.GetLeft(pair.Second)),
             "游戏页修改、删除、导出入口不重叠");

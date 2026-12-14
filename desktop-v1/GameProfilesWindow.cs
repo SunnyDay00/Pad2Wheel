@@ -19,17 +19,6 @@ internal sealed partial class MainWindow
             return;
         }
         var dialog = GameEditor(current);
-        double scale = Math.Min(1, Math.Min(SystemParameters.WorkArea.Width / dialog.Width, SystemParameters.WorkArea.Height / dialog.Height));
-        if (scale < 1)
-        {
-            var body = (Canvas)dialog.Content;
-            body.Width = dialog.Width;
-            body.Height = dialog.Height;
-            dialog.Content = null;
-            dialog.Content = new Viewbox { Child = body };
-            dialog.Width *= scale;
-            dialog.Height *= scale;
-        }
         dialog.ShowDialog();
     }
 

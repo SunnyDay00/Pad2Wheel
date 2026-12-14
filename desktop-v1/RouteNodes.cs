@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Markup;
 using System.Windows.Media;
 using Pin = G7Pro.RoutingDraft.Pin;
 using Link = G7Pro.Extensions.Binding;
@@ -10,20 +9,7 @@ namespace G7Pro;
 internal sealed partial class MainWindow
 {
     // Keep the clipped silhouette of the original connection cards, not ordinary chrome.
-    private static readonly ControlTemplate SocketFrame = (ControlTemplate)XamlReader.Parse("""
-        <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button">
-          <Grid>
-            <Path Name="Shape" Stretch="Fill" Fill="{TemplateBinding Background}" Stroke="{TemplateBinding BorderBrush}"
-                  StrokeThickness="1" Data="M0,0 H94 L100,22 V100 H0 Z"/>
-            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          </Grid>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Shape" Property="StrokeThickness" Value="2"/></Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Shape" Property="StrokeThickness" Value="2"/><Setter TargetName="Shape" Property="Stroke" Value="#FF7948"/></Trigger>
-            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.48"/></Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-        """);
+    private static ControlTemplate SocketFrame => (ControlTemplate)Templates[nameof(SocketFrame)];
     private bool inspectorOpen;
     private Pin editingSource;
     private void ShowSource(Pin pin)
@@ -36,7 +22,6 @@ internal sealed partial class MainWindow
     }
     private void PlaceSource(Pin pin)
     {
-        if (Locked) return;
         if (!RoutingDraft.Pins(Work).Contains(pin)) return;
         var key = NodeKey(pin);
         int n = RoutingDraft.Pins(Work).Select(NodeKey).Distinct().ToList().IndexOf(key);
@@ -55,24 +40,24 @@ internal sealed partial class MainWindow
     {
         var area = Panel(canvas, 934, 112, 624, 601);
         string key = NodeKey(pin);
+        StretchPanel(area);
         PitSection(area, "03", "输入节点");
         PitAction(area, "返回", () => { editingSource = null; Rebuild(); }, 498, 17, 101, 39);
         Add(area, Text(PinName(pin), 17, strong: true), 25, 83, 569, 61);
         var inputs = RoutingDraft.Pins(Work).Where(p => NodeKey(p) == key).ToArray();
         var button = PitAction(area, "从这里连线", () => PlaceSource(pin), 25, 155, 179, 44, true);
         Identify(button, "connect-source");
-        editControls.Add(button);
         if (inputs.Length > 1)
         {
             var select = PitAction(area, "选择输入  ▾", () => { }, 223, 155, 156);
             select.Click += (_, _) => PinMenu(select, inputs, ShowSource);
-            editControls.Add(select);
         }
         var remove = PitAction(area, "设备管理", LibraryPanel, 426, 155, 172);
-        editControls.Add(remove);
         Add(area, Text("已分配的通道   /   点选可更换输入或移除线路", 15, colors.Muted), 25, 231, 563, 35);
         var stack = new StackPanel();
-        Add(area, Scroller(stack), 25, 280, 572, 252);
+        var items = Scroller(stack);
+        Add(area, items, 25, 280, 572, 252);
+        Grow(items);
         foreach (var role in driveRoles)
         {
             bool linked = Work[role] != Source.None && Work[role] != Source.External && NodeKey(new(Work[role])) == key;

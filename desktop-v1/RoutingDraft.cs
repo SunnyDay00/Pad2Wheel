@@ -7,12 +7,27 @@ namespace G7Pro;
 internal sealed class RoutingDraft(DeviceMap baseline)
 {
     private readonly Stack<DeviceMap> history = new();
+    private readonly Stack<DeviceMap> forward = new();
+    internal bool CanRedo => forward.Count > 0;
     internal DeviceMap Original { get; } = baseline;
     internal DeviceMap Value { get; private set; } = baseline;
     internal bool Diagram { get; set; }
-    internal bool Dirty => history.Count != 0;
-    internal void Reset() { Value = Original; history.Clear(); }
-    internal void Undo() { if (history.TryPop(out var previous)) Value = previous; }
+    internal bool CanUndo => history.Count != 0;
+    // History is not the same thing as an unapplied change. Reconnecting the
+    // original cable should clear "unsaved" without discarding the user's undo.
+    private static bool Equivalent(DeviceMap a, DeviceMap b) =>
+        ReferenceEquals(a, b) || a.Devices == b.Devices && a.Steering == b.Steering &&
+        a.Pedals == b.Pedals && a.Buttons == b.Buttons && a.Dashboard == b.Dashboard &&
+        a.Hardware.Ports.SequenceEqual(b.Hardware.Ports) &&
+        a.Hardware.Routes.Length == b.Hardware.Routes.Length &&
+        a.Hardware.Routes.All(b.Hardware.Routes.Contains);
+
+    internal bool Dirty => !ReferenceEquals(Value, Original);
+    private void Use(DeviceMap next) => Value = Equivalent(next, Original) ? Original : next;
+    internal void Reset() { Value = Original; history.Clear(); forward.Clear(); }
+    internal void Undo() { if (history.TryPop(out var previous)) { forward.Push(Value); Use(previous); } }
+
+    internal void Redo() { if (forward.TryPop(out var next)) { history.Push(Value); Use(next); } }
 
     internal void Stage(DeviceMap next)
     {
@@ -25,8 +40,10 @@ internal sealed class RoutingDraft(DeviceMap baseline)
             if (pair.Length != 1 || next.Pedals != Source.External || !PartialValid(next, pair[0]))
                 throw new InvalidOperationException("分配冲突：每个输入只能用一次，主按键与辅助不能重复分配外设键。请检查设备、行程及阈值。");
         }
+        if (Equivalent(next, Value)) return;
+        forward.Clear();
         history.Push(Value);
-        Value = next;
+        Use(next);
     }
 
     private static bool PartialValid(DeviceMap next, Binding pedal)
@@ -64,6 +81,16 @@ internal sealed class RoutingDraft(DeviceMap baseline)
 
     internal sealed record Pin(Source Kind, string Device = "", string Input = "", bool Axis = false)
     {
+        // An external axis/key is an exclusive physical input. Built-in gamepad
+        // and phone endpoints may fan out according to the transport contract.
+        internal bool Available(DeviceMap map, Role role, int slot)
+        {
+            if (!Supports(map, role)) return false;
+            if (Kind != Source.External) return true;
+            var existing = map.Hardware.Routes.FirstOrDefault(r => r.Device == Device && r.Input == Input);
+            return existing == null || (existing.Role == role && (slot == 0 || existing.Output == slot));
+        }
+
         internal bool Supports(DeviceMap map, Role role)
         {
             if (Kind != Source.External) return map.Has(Kind) && DeviceMap.Can(Kind, role);
@@ -93,7 +120,15 @@ internal sealed class RoutingDraft(DeviceMap baseline)
         internal bool IsOutput => Role != Role.Dashboard;
         internal IEnumerable<Binding> Bindings(DeviceMap value) => value.Hardware.Routes
             .Where(b => b.Role == Role && (Slot == 0 || b.Output == Slot));
-        internal bool Changed(DeviceMap from, DeviceMap to) => from[Role] != to[Role] || !Bindings(from).SequenceEqual(Bindings(to));
+        internal bool Changed(DeviceMap from, DeviceMap to)
+        {
+            if (ReferenceEquals(from, to)) return false;
+            // Throttle and brake are independent sockets. During a partial edit an
+            // external pair can exist without a binding on this particular socket.
+            Source At(DeviceMap map) => Slot != 0 && map[Role] == Source.External && !Bindings(map).Any()
+                ? Source.None : map[Role];
+            return At(from) != At(to) || !Bindings(from).OrderBy(b => b.Output).SequenceEqual(Bindings(to).OrderBy(b => b.Output));
+        }
         internal string[] Origins(DeviceMap value)
         {
             if (value[Role] == Source.None) return [];
@@ -133,6 +168,7 @@ internal sealed class RoutingDraft(DeviceMap baseline)
     internal DeviceMap Connect(Pin pin, Role role, int output = 0)
     {
         if (!pin.Supports(Value, role)) throw new InvalidOperationException("这个输入与所选通道不兼容。");
+        if (!pin.Available(Value, role, output)) throw new InvalidOperationException("这个输入已分配。先断开旧线，再连接到新用途。");
         if (pin.Kind != Source.External)
             return Value[role] == pin.Kind ? Value : Value.Assign(role, pin.Kind);
         var old = Value.Hardware.Routes.FirstOrDefault(b => b.Role == role && b.Output == output);

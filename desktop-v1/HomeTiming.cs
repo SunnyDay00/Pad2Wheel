@@ -43,13 +43,16 @@ internal sealed partial class MainWindow
         bool preview = s.Preview.HasValue;
         double degrees = s.DisplayAngle;
         bool visible = preview || s.Stage == 4 && (s.Fresh || s.MotionReady);
-        bool unavailable = phoneSteering && s.Running && !visible;
+        bool unavailable = s.Running && !visible;
+        bool movingDisplay = SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast && !detailsOpen && !pairingOpen &&
+            (verifying || (IsVisible && IsActive && WindowState!=WindowState.Minimized));
+        road?.Sample(visible && s.Fresh ? degrees : null,s.Live,movingDisplay);
         // A missing pose is not a zero-degree reading. Dim the last drawing and
         // blank its numeric value instead of snapping the wheel to straight ahead.
         if (!unavailable && gauge.Angle != degrees) gauge.Angle = degrees;
         double opacity = unavailable ? 0.35 : 1;
         if (gauge.Opacity != opacity) gauge.Opacity = opacity;
-        Set(angleCaption, unavailable ? "角度不可用 · 不输出" : preview ? "预览 · 未回中，不输出" : "当前角度");
+        Set(angleCaption, unavailable ? "角度不可用 · 不输出" : preview ? "输入预览  /  尚未回中" : visible && !s.Live ? "输入预览  /  未输出" : "当前角度");
         Set(angle, visible ? degrees.ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture) + "°" : "—");
     }
 

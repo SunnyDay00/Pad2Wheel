@@ -5,24 +5,48 @@ using System.Windows.Media;
 
 namespace G7Pro;
 
-internal sealed class Colorset(bool light)
+internal sealed class Colorset
 {
-    internal Brush Canvas => Gradient(light ? "#F3F5F7" : "#101113", light ? "#E9EEF2" : "#101113");
-    internal Brush Panel => Gradient(light ? "#FFFFFF" : "#1C1E21", light ? "#F0F3F6" : "#1C1E21");
-    internal Brush Recess => Brush(light ? "#E1E8EE" : "#131416");
-    internal Brush Edge => Brush(light ? "#A9B8C5" : "#3E4145");
-    internal Brush Ink => Brush(light ? "#141A21" : "#E9EFF3");
-    internal Brush Muted => Brush(light ? "#455563" : "#A8B3BF");
-    internal Brush Accent => Brush(light ? "#315C00" : "#FF7948");
-    internal Brush SelectedInk => Brush(light ? "#FFFFFF" : "#101713");
-    internal Brush Ready => Brush(light ? "#16616B" : "#83CCDA");
-    internal Brush Good => Brush(light ? "#12634C" : "#70DBBF");
-    internal Brush Bad => Brush(light ? "#A12623" : "#FF756E");
-    internal Brush Warm => Brush(light ? "#824700" : "#FFCE7C");
-    internal bool Light => light;
-    internal static SolidColorBrush Brush(string hex) => new((Color)ColorConverter.ConvertFromString(hex));
-    private static Brush Gradient(string a, string b) => new LinearGradientBrush(
-        (Color)ColorConverter.ConvertFromString(a), (Color)ColorConverter.ConvertFromString(b), new Point(0, 0), new Point(0, 1));
+    internal PitPalette Palette { get; }
+    internal bool Light => Palette.Light;
+    internal Brush Canvas { get; }
+    internal Brush Panel { get; }
+    internal Brush Recess { get; }
+    internal Brush Edge { get; }
+    internal Brush Ink { get; }
+    internal Brush Muted { get; }
+    internal Brush Accent { get; }
+    internal Brush Solid { get; }
+    internal Brush SelectedInk { get; }
+    internal Brush Ready { get; }
+    internal Brush Good { get; }
+    internal Brush Bad { get; }
+    internal Brush Warm { get; }
+
+    internal Colorset(Preferences prefs)
+    {
+        Palette = PitPalette.Resolve(prefs);
+        Canvas = Brush(Palette.Canvas);
+        Panel = Brush(Palette.Panel);
+        Recess = Brush(Palette.Recess);
+        Edge = Brush(Palette.Edge);
+        Ink = Brush(Palette.Ink);
+        Muted = Brush(Palette.Muted);
+        Accent = Brush(Palette.Accent);
+        Solid = Brush(Palette.Solid);
+        SelectedInk = Brush(Palette.SelectedInk);
+        Ready = Brush(Palette.Ready);
+        Good = Brush(Palette.Good);
+        Bad = Brush(Palette.Bad);
+        Warm = Brush(Palette.Warm);
+    }
+
+    internal static SolidColorBrush Brush(string hex)
+    {
+        var value = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        value.Freeze();
+        return value;
+    }
 }
 
 internal sealed class CutPanel : System.Windows.Controls.Decorator
@@ -53,6 +77,11 @@ internal sealed class CutPanel : System.Windows.Controls.Decorator
     {
         double w = ActualWidth - 0.5, h = ActualHeight - 0.5;
         if (w < 1 || h < 1) return;
+        if (Cut <= 0)
+        {
+            dc.DrawRoundedRectangle(Fill, Line==null ? null : new Pen(Line,1), new Rect(.5,.5,w-.5,h-.5),9,9);
+            return;
+        }
         double cut = Math.Min(Cut, Math.Min(w, h) / 2);
         var geometry = new StreamGeometry();
         using (var path = geometry.Open())
@@ -98,7 +127,7 @@ internal sealed class Gauge : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         dc.PushTransform(new ScaleTransform(ActualWidth / 608, ActualHeight / 608));
-        dc.DrawEllipse(new RadialGradientBrush(Color.FromArgb(135, 80, 103, 118), Color.FromArgb(0, 80, 103, 118)),
+        dc.DrawEllipse(new RadialGradientBrush(Color.FromArgb(68, 118, 118, 118), Color.FromArgb(0, 118, 118, 118)),
             null, new Point(304, 300), 284, 269);
         for (int value = -120; value <= 120; value += 4)
         {
@@ -115,12 +144,11 @@ internal sealed class Gauge : FrameworkElement
         dc.DrawGeometry(null, new Pen(colors.Edge, 1), arc);
         dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(85, 0, 0, 0)), null, new Point(304, 510), 216, 19);
         dc.PushTransform(wheelPose);
-        dc.DrawDrawing(WheelArtwork.Drawing);
+        dc.DrawDrawing(WheelArtwork.For(colors.Palette));
         dc.Pop();
         dc.PushTransform(markerPose);
         dc.DrawLine(new Pen(colors.Accent, 2.8), PointAt(257, 0), PointAt(284, 0));
         dc.Pop();
-        Digits(dc, "0°", 0, colors.Accent);
         foreach (int factor in new[] { -5, -3, 3, 5 })
         {
             int value = Range * factor / 10;
@@ -162,6 +190,11 @@ internal sealed class Segments(Colorset colors, bool brake) : FrameworkElement
 
 internal sealed class Plot(Colorset colors, bool curve) : FrameworkElement
 {
+    internal void Recolor(Colorset palette)
+    {
+        colors = palette;
+        InvalidateVisual();
+    }
     private readonly Queue<(double Angle, double Pulse)> samples = new();
     internal GameProfile Profile { get; set; } = Profiles.Forza;
 

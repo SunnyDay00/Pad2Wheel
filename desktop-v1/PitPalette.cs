@@ -1,0 +1,35 @@
+namespace G7Pro;
+
+// Persistence uses stable strings, never translated display names or enum ordinals.
+// Accent is for small type and thin strokes. Solid is for action surfaces; the
+// leather badge has its own dark substrate even in daylight mode.
+internal sealed record PitPalette(string Id, string Name, bool Light, string Canvas, string Panel, string Recess,
+    string Edge, string Ink, string Muted, string Accent, string Solid, string SelectedInk, string Inlay, string Ready)
+{
+    internal const string Red = "apex", Mono = "mono", Classic = "classic";
+    internal static string Normalize(string id) => id is Mono or Classic ? id : Red;
+    internal string Good => Light ? "#086448" : "#68DFAB";
+    internal string Warm => Light ? "#775100" : "#F2D572";
+    internal string Bad => Light ? "#9D104D" : "#FFA4B7";
+    internal string Key => Id + (Light ? "-light" : "-dark");
+    internal string Label => Name + (Light ? " · 浅色" : " · 深色");
+
+    internal static readonly IReadOnlyList<PitPalette> Choices = Array.AsReadOnly<PitPalette>(
+    [
+        new(Red, "竞速红", false, "#0C0D10", "#191B20", "#101115", "#393C43",
+            "#F4F4F5", "#B2B4BC", "#FF5363", "#CB1631", "#FFFFFF", "#FF5262", "#C7D1DE"),
+        new(Mono, "黑白", false, "#080808", "#191919", "#101010", "#454545",
+            "#FFFFFF", "#BCBCBC", "#F8F8F8", "#F8F8F8", "#101010", "#F6F6F6", "#E0E0E0"),
+        new(Classic, "原版荧光", false, "#0C1117", "#19232D", "#111921", "#394B5B",
+            "#E9EFF3", "#A8B3BF", "#D7F874", "#D7F874", "#101713", "#D7F874", "#83CCDA"),
+        new(Red, "竞速红", true, "#E9EBEF", "#FFFFFF", "#F2F3F6", "#B7B9C2",
+            "#191B21", "#545863", "#B80D29", "#BB122D", "#FFFFFF", "#FF5262", "#364150"),
+        new(Mono, "黑白", true, "#EAEAEA", "#FFFFFF", "#F4F4F4", "#ADADAD",
+            "#101010", "#494949", "#101010", "#101010", "#FFFFFF", "#F6F6F6", "#323232"),
+        new(Classic, "原版荧光", true, "#E9EEF2", "#FFFFFF", "#E1E8EE", "#A9B8C5",
+            "#141A21", "#455563", "#315C00", "#315C00", "#FFFFFF", "#D7F874", "#16616B")
+    ]);
+
+    internal static PitPalette Resolve(Preferences prefs) =>
+        Choices.First(t => t.Light == prefs.Light && t.Id == Normalize(prefs.Livery));
+}

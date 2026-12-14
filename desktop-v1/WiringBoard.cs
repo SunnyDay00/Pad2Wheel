@@ -17,8 +17,11 @@ internal sealed partial class MainWindow
     {
         bool expanded = !inspectorOpen && editingSource == null;
         var board = Panel(canvas, 42, 112, expanded ? 1516 : 872, 601);
+        StretchPanel(board);
         int targetX = expanded ? 539 : 470;
-        int gap = targetX - 306;
+        var hint = Text(wire == null ? "从设备右侧圆点拖至通道，或依次点击两端。虚线表示草稿。" :
+            "已选：" + Short(PinName(wire), 34) + "   →   请选择高亮的通道", 15, wire == null ? colors.Muted : colors.Accent);
+        int gap = targetX - 270;
         board.Background = Brushes.Transparent;
         PitSection(board, "01", "设备 / 输入端");
         Add(board, Text("02", 23, colors.Accent, true, true), targetX, 24, 35, 33);
@@ -34,12 +37,16 @@ internal sealed partial class MainWindow
         var stack = new StackPanel();
         var scroll = Scroller(stack);
         Add(board, scroll, 18, 77, 302, 413);
+        Grow(scroll);
         var gutter = new Canvas { ClipToBounds = true, IsHitTestVisible = false };
-        Add(board, gutter, 306, 77, gap, 426);
+        Add(board, gutter, 270, 77, gap, 413);
+        Grow(gutter);
         var ghost = new Canvas { IsHitTestVisible = false };
+        Identify(ghost, "cable-preview");
         var locations = new Dictionary<string, int>();
         var dropZones = new List<(Button Button, Role Role, int Slot)>();
         var lines = new List<(string Key, Role Role, int Target, bool Changed)>();
+        double vertical = 0;
         void Draw(string highlight = null)
         {
             gutter.Children.Clear();
@@ -47,7 +54,7 @@ internal sealed partial class MainWindow
             {
                 if (!locations.TryGetValue(edge.Key, out int center)) continue;
                 double start = center - scroll.VerticalOffset;
-                int end = edge.Target;
+                double end = edge.Target + vertical * ((edge.Target - 30) / 69.0 + .25) / 6;
                 bool lit = highlight != null ? edge.Key == highlight : edge.Role == focusRole;
                 var brush = lit ? colors.Accent : edge.Role == Role.Dashboard ? colors.Ready : colors.Muted;
                 var curve = Cable(new Point(0, start), new Point(gap, end), brush, edge.Changed);
@@ -57,14 +64,15 @@ internal sealed partial class MainWindow
                     Add(gutter, new System.Windows.Shapes.Ellipse { Fill = brush }, x, y - 4, 8, 8);
             }
         }
+        double restoreOffset = sourceOffset;
         scroll.ScrollChanged += (_, _) => { if (scroll.IsLoaded) sourceOffset = scroll.VerticalOffset; Draw(); };
-        scroll.Loaded += (_, _) => scroll.ScrollToVerticalOffset(sourceOffset);
+        scroll.Loaded += (_, _) => scroll.ScrollToVerticalOffset(restoreOffset);
         var pins = RoutingDraft.Pins(Work).ToArray();
         foreach (var group in pins.GroupBy(NodeKey))
         {
             var key = group.Key;
             var list = group.ToArray();
-            int center = stack.Children.Count * 86 + 36;
+            int center = stack.Children.Count * 86 + (list.Length > 1 ? 18 : 34);
             locations.Add(key, center);
             var source = new Canvas { Height = 86 };
             stack.Children.Add(source);
@@ -76,7 +84,7 @@ internal sealed partial class MainWindow
             node.Template = SocketFrame;
             node.Background = colors.Recess;
             node.PreviewKeyDown += (_, e) => { if (e.Key == Key.F2) { e.Handled = true; ShowSource(pin); } };
-            node.PreviewMouseDoubleClick += (_, e) => { e.Handled = true; ShowSource(pin); };
+
             node.ToolTip = "点选或拖至目标，F2 编辑  /  " + PinName(pin);
             AutomationProperties.SetName(node, PinName(pin));
             var face = new Canvas { Width = 258, Height = list.Length > 1 ? 32 : 62 };
@@ -99,16 +107,19 @@ internal sealed partial class MainWindow
                 };
                 Add(face, Text(Short(description, 19), 13, colors.Muted), 42, 33, 190, 24);
             }
-            Add(face, new System.Windows.Shapes.Ellipse { Fill = selectedPin ? colors.Accent : colors.Muted }, 238, face.Height / 2 - 4, 8, 8);
+            var port = new System.Windows.Shapes.Ellipse { Fill = selectedPin ? colors.Accent : colors.Panel, Stroke = colors.Accent, StrokeThickness = 2.5 };
+            Add(face, port, 235, face.Height / 2 - 8, 16, 16);
+            Identify(port, "port-" + key);
+            port.Cursor = Cursors.Cross;
             node.Content = face;
             node.BorderBrush = selectedPin ? colors.Accent : colors.Edge;
             node.Foreground = selectedPin ? colors.Accent : colors.Ink;
-            editControls.Add(node);
+
             if (list.Length > 1)
             {
-                string port = pin.Kind == Source.External ? pin.Input + (pin.Axis ? "  轴" : "  键") : "扳机与按键";
-                var choose = PitAction(source, Short(port, 20) + "    ▾", () => { }, 0, 36, 277, 34);
-                editControls.Add(choose);
+                string portName = pin.Kind == Source.External ? pin.Input + (pin.Axis ? "  轴" : "  键") : "扳机与按键";
+                var choose = PitAction(source, Short(portName, 20) + "    ▾", () => { }, 0, 36, 277, 34);
+
                 choose.Click += (_, _) => PinMenu(choose, list, p =>
                 {
                     sourceSelections[key] = p;
@@ -121,54 +132,22 @@ internal sealed partial class MainWindow
 
             source.MouseEnter += (_, _) => Draw(key);
             source.MouseLeave += (_, _) => Draw();
-            node.Click += (_, _) =>
+            void Select()
             {
                 wire = selectedPin ? null : pin;
                 inspectorOpen = false; editingSource = null;
                 pendingFocus = "pin-" + key;
                 Rebuild();
-            };
-            // Enter/Space and simple click follow the same path as a completed local drag.
-            Point? origin = null;
-            bool dragging = false;
-            node.PreviewMouseLeftButtonDown += (_, e) => origin = e.GetPosition(board);
-            node.PreviewMouseMove += (_, e) =>
-            {
-                if (origin is not Point p || e.LeftButton != MouseButtonState.Pressed || !node.IsMouseCaptured) return;
-                var here = e.GetPosition(board);
-                if (!dragging && (here - p).Length < 8) return;
-                dragging = true;
-                ghost.Children.Clear();
-                ghost.Children.Add(Cable(new Point(296, 77 + center - scroll.VerticalOffset), here, colors.Accent, true));
-                foreach (var target in dropZones)
-                    target.Button.BorderBrush = pin.Supports(Work, target.Role) ? colors.Accent : colors.Edge;
-            };
-            void ClearDrag()
-            {
-                origin = null; dragging = false; ghost.Children.Clear();
-                foreach (var z in dropZones)
-                    z.Button.BorderBrush = (wire != null ? wire.Supports(Work, z.Role) : focusRole == z.Role) ? colors.Accent : colors.Edge;
             }
-            node.LostMouseCapture += (_, _) => ClearDrag();
-            node.PreviewMouseLeftButtonUp += (_, e) =>
-            {
-                if (!dragging) return;
-                e.Handled = true;
-                var end = e.GetPosition(board);
-                var zone = dropZones.FirstOrDefault(z => new Rect(Canvas.GetLeft(z.Button), Canvas.GetTop(z.Button),
-                    z.Button.Width, z.Button.Height).Contains(end));
-                ClearDrag();
-                node.ReleaseMouseCapture();
-                if (zone.Button == null || !pin.Supports(Work, zone.Role)) return;
-                try { SelectTarget(pin, zone.Role, zone.Slot); }
-                catch (Exception ex) { Banner(ex.Message); }
-            };
+            node.Click += (_, _) => Select();
+            WirePointer(board, ghost, node, port, pin, dropZones, Select, hint);
         }
         if (locations.Count == 0) stack.Children.Add(Text("请先添加设备。\n外设需在底座确认身份。", 16, colors.Muted));
         foreach (var p in Work.Hardware.Ports.Where(p => p.Identity == null))
             stack.Children.Add(Text(PortName(p) + "  ·  待底座识别", 15, colors.Warm));
         var merge = new Canvas { IsHitTestVisible = false };
-        if (expanded) Add(board, merge, 0, 0, 1516, 601);
+        if (expanded) { Add(board, merge, 0, 0, 1516, 601); Grow(merge); }
+        reflow += extra => { vertical = extra; Draw(); };
         for (int n = 0; n < routes.Length; n++)
         {
             var (role, slot, label) = routes[n];
@@ -180,42 +159,69 @@ internal sealed partial class MainWindow
             if (expanded && routes[n].IsOutput && origins.Length != 0)
             {
                 var color = role == focusRole ? colors.Accent : colors.Muted;
-                var curve = Cable(new Point(targetX + 292, y + 30), new Point(1111, 244), color, changed);
+                // Leave a straight section behind the visible disconnect control.
+                int join = targetX + (wire == null ? 404 : 292);
+                var stub = Cable(new Point(targetX + 292, y + 30), new Point(join, y + 30), color, changed);
+                var curve = Cable(new Point(join, y + 30), new Point(1111, 244), color, changed);
+                stub.Opacity = role == focusRole ? 1 : .60;
+                merge.Children.Add(stub);
                 curve.Opacity = role == focusRole ? 1 : .60;
                 merge.Children.Add(curve);
-                Add(merge, new System.Windows.Shapes.Ellipse { Fill = color }, targetX + 291, y + 26, 8, 8);
+                double weight = (n + .25) / 6;
+                reflow += extra =>
+                {
+                    var joint = new Point(join, y + 30 + weight * extra);
+                    stub.Data = Curve(new Point(targetX + 292, joint.Y), joint);
+                    curve.Data = Curve(joint, new Point(1111, 244 + .4 * extra));
+                };
             }
             foreach (var o in origins) lines.Add((o, role, n * 69 + 30, changed));
-            bool compatible = wire == null || wire.Supports(Work, role);
+            bool compatible = wire == null || wire.Available(Work, role, slot);
             var target = PitAction(board, label, () => SelectTarget(wire, role, slot), targetX, y, 292, 60);
+            AnchorY(target, (n + .25) / 6);
             target.Template = SocketFrame;
             target.Background = colors.Recess;
             target.PreviewMouseDoubleClick += (_, e) => { e.Handled = true; PickRole(role); };
             dropZones.Add((target, role, slot));
             target.IsEnabled = compatible;
+            if (!compatible) ToolTipService.SetShowOnDisabled(target, true);
+            if (origins.Length > 0 && wire == null)
+            {
+                var multi = bindings.Length > 1;
+                string labelText = multi ? "逐键编辑" : role == Role.Pedals && Work.Pedals == Source.Pad ? "断开双扳机" : "断开";
+                var unlink = PitAction(board, labelText, () => RemoveCable(role, slot), targetX + 300, y + 12, 94, 36);
+                unlink.Background = colors.Panel;
+                unlink.ToolTip = multi ? "在详情选择要断开的键" : labelText + "  /  Delete";
+                Identify(unlink, "unlink-" + role + "-" + slot);
+                AnchorY(unlink, (n + .25) / 6);
+                target.PreviewKeyDown += (_, e) => { if (e.Key == Key.Delete) { e.Handled = true; RemoveCable(role, slot); } };
+            }
 
             target.BorderBrush = (wire != null ? compatible : focusRole == role) ? colors.Accent : colors.Edge;
             Identify(target, "target-" + role + "-" + slot);
             var panel = new Canvas { Width = 274, Height = 56 };
             target.Content = panel;
-            Add(panel, Text(label, 16, role == Role.Dashboard ? colors.Ready : colors.Ink, strong: true), 6, 4, 145, 25);
+            Add(panel, new System.Windows.Shapes.Ellipse { Fill = origins.Length == 0 ? colors.Panel : colors.Accent, Stroke = compatible ? colors.Accent : colors.Muted, StrokeThickness = 2 }, -15, 21, 14, 14);
+            Add(panel, Text(label, 16, role == Role.Dashboard ? colors.Ready : colors.Ink, strong: true), 8, 4, 123, 25);
             var status = Text("", 13, colors.Muted, align: TextAlignment.Right);
-            roleStatus.Add((role, status));
+            roleStatus.Add((role, status, changed, role == Role.Pedals && draft.Error != null && origins.Length == 0));
+            if (beforeEdit != null && routes[n].Changed(beforeEdit, Work)) CueRoute(panel, -21, 15, 26, 26, true);
             Add(panel, status, 133, 6, 128, 23);
             string origin = src == Source.External ? string.Join("   ", bindings.Select(b => b.Device + " / " + b.Input + (b.Reverse ? " 反向" : "") +
                 (role is Role.Buttons or Role.Auxiliary ? " → 键 " + b.Output : ""))) :
-                src == Source.None ? role == Role.Auxiliary ? "沿用主按键" : "未分配" : DeviceName(src) +
+                src == Source.None ? role == Role.Auxiliary ? AuxiliarySummary(Work) : "未分配" : DeviceName(src) +
                 (role == Role.Pedals ? slot == 1 ? " / RT" : " / LT" : "");
             if (src == Source.None) target.Background = colors.Panel;
-            if (origin == "") origin = "待连线";
-            target.ToolTip = origin;
+            if (origin == "") origin = role == Role.Pedals ? "请从左侧拖入一个轴" : "待连线";
+            target.ToolTip = compatible ? origin : wire.Supports(Work, role) ? "已分配，请先断开旧线" : "输入与通道不兼容";
             AutomationProperties.SetName(target, label + "：" + origin);
-            Add(panel, Text((changed ? "草稿 · " : "") + Short(origin, 23), 13, changed ? colors.Warm : colors.Muted), 6, 30, 262, 23);
+            Add(panel, Text(Short(origin, 23), 13, colors.Muted), 6, 30, 262, 23);
         }
         Draw();
         if (expanded)
         {
             var output = PitAction(board, "虚拟方向盘", ShowOutputs, 1111, 152, 332, 184);
+            AnchorY(output, .4);
             output.Template = SocketFrame;
             output.Background = colors.Recess;
             output.BorderBrush = colors.Edge;
@@ -229,23 +235,29 @@ internal sealed partial class MainWindow
             Add(board, Text(draft.Error != null ? "踏板未接齐，不能保存。" :
                 Work.CanStart ? "只显示分配关系，不代表正在输出。" : "缺少转向，暂不能启动。",
                 15, Work.CanStart ? colors.Muted : colors.Warm, align: TextAlignment.Center), 1084, 357, 384, 52);
-            Add(board, new Border { Background = colors.Edge }, targetX + 308, 450, 588, 1);
-            Add(board, Text("显示分支  /  不占 vJoy 轴或按键", 15, colors.Ready), targetX + 307, 463, 536, 33);
+            AnchorY((FrameworkElement)board.Children[board.Children.Count - 1], .4);
+            Add(board, new Border { Background = colors.Edge }, targetX + 408, 450, 485, 1);
+            Add(board, Text("显示分支  /  不占 vJoy 轴或按键", 15, colors.Ready), targetX + 407, 463, 432, 33);
         }
-        Add(board, ghost, 0, 0, board.Width, 601);
+        Add(board, ghost, 0, 0, ((CutPanel)board.Parent).Width, 601);
+        Grow(ghost);
         Add(board, Text("双击来源查看用途。手柄扳机成对分配，外设油门和刹车可分别选择。", 14, colors.Muted), 25, 548, 822, 33);
-        Add(board, Text(wire == null ? "点击两端或拖动来源到通道。点通道编辑；虚线为草稿。" :
-            "选中：" + Short(PinName(wire), 34) + "  →  选择亮起的通道", 15, wire == null ? colors.Muted : colors.Accent), 25, 514, 822, 34);
+        Add(board, hint, 25, 514, 822, 34);
+        AnchorY(hint);
+        AnchorY((FrameworkElement)board.Children[board.Children.Count - 2]);
+        if (expanded)
+            foreach (FrameworkElement leaf in board.Children.OfType<FrameworkElement>().Where(c => Canvas.GetLeft(c) > 940 && Canvas.GetTop(c) >= 450))
+                AnchorY(leaf, 5.25 / 6);
     }
 
     private void SelectTarget(Pin pin, Role role, int slot)
     {
         if (pin == null) { PickRole(role); return; }
-        inspectorOpen = false; editingSource = null;
-        if (Locked || !pin.Supports(Work, role)) throw new InvalidOperationException("请先停止运行，选择兼容通道。");
+        if (!pin.Available(Work, role, slot)) throw new InvalidOperationException("请选择兼容通道。");
         if (pin.Kind == Source.External && role is Role.Buttons or Role.Auxiliary)
         {
             focusRole = role;
+            editingSource = null;
             inspectorOpen = true;
             slotsOffset = 0;
             wire = pin;
@@ -253,9 +265,9 @@ internal sealed partial class MainWindow
             Rebuild();
             return;
         }
-        LinkInput(pin, role, slot);
+        LinkInput(pin, role, slot, fromBoard: true);
     }
-    private static System.Windows.Shapes.Path Cable(Point a, Point b, Brush color, bool dotted)
+    private static StreamGeometry Curve(Point a, Point b)
     {
         var geometry = new StreamGeometry();
         using (var p = geometry.Open())
@@ -265,9 +277,13 @@ internal sealed partial class MainWindow
             p.BezierTo(new Point(a.X + offset, a.Y), new Point(b.X - offset, b.Y), b, true, false);
         }
         geometry.Freeze();
+        return geometry;
+    }
+    private static System.Windows.Shapes.Path Cable(Point a, Point b, Brush color, bool dotted)
+    {
         return new System.Windows.Shapes.Path
         {
-            Data = geometry,
+            Data = Curve(a, b),
             Stroke = color,
             StrokeThickness = 2,
             StrokeDashArray = dotted ? new DoubleCollection { 4, 3 } : null,

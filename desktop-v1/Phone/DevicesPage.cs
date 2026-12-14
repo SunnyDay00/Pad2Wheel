@@ -27,6 +27,8 @@ internal sealed partial class MainWindow
     private void SaveMap(DeviceMap next)
     {
         if (Locked) throw new InvalidOperationException("请先在通用体感底座安全停止并关闭配对。");
+        if(draft?.Dirty==true) throw new InvalidOperationException("请先保存或放弃设备分配草稿，再修改外设身份或校准。");
+        draft=null;
         store.SaveDevices(next);
         pairingOpen = false;
         Rebuild();

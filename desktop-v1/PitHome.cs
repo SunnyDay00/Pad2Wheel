@@ -9,6 +9,8 @@ internal sealed partial class MainWindow
 {
     private readonly Dictionary<Role, TextBlock> pitLabels = [];
     private TextBlock pitState, sessionCaption;
+    private PitRoad road;
+    private Border statusStrip;
     private void PitTitle(string number, string name, string caption)
     {
         var pit = Text("PIT", 42, colors.Ink, true, true);
@@ -18,8 +20,12 @@ internal sealed partial class MainWindow
         Add(canvas, pit, 42, 28, 76, 56);
         Add(canvas, code, 116, 28, 62, 56);
         Add(canvas, new Border { Background = colors.Edge }, 188, 32, 1, 47);
-        Add(canvas, Text(name, 22, strong: true), 210, 23, 555, 33);
+        var title = Text(name, 22, strong: true);
+        title.TextWrapping = TextWrapping.NoWrap;
+        title.ToolTip = name;
+        Add(canvas, title, 210, 23, 478, 33);
         sessionCaption = Text(caption, 15, colors.Muted);
+        sessionCaption.TextWrapping = TextWrapping.NoWrap;
         Add(canvas, sessionCaption, 210, 59, 645, 29);
     }
 
@@ -81,46 +87,67 @@ internal sealed partial class MainWindow
         serviceNote = Text("", 16, colors.Muted);
         Add(canvas, serviceNote, 1173, 43, 148, 28);
         homeStart = PitAction(canvas, "启动", StartOrStop, 1335, 32, 223, 47, true);
-        var inputs = Panel(canvas, 42, 112, 453, 670);
+        var inputs = Panel(canvas, 42, 112, 453, 690);
         PitSection(inputs, "01", "输入来源");
-        PitAction(inputs, "查看分配  ›", () => Navigate("devices"), 297, 20, 131, 39);
+        var assignments = PitAction(inputs, "查看分配  ›", () => Navigate("devices"), 297, 20, 131, 39);
+        assignments.Background = assignments.BorderBrush = Brushes.Transparent;
+        assignments.Foreground = colors.Muted;
         pitLabels.Clear();
         var list = new StackPanel();
         foreach (var role in new[] { Role.Steering, Role.Pedals, Role.Buttons, Role.Auxiliary, Role.Dashboard })
         {
-            var row = new Canvas { Height = 82 };
+            string path = Assignment(role);
+            string[] parts = path.Split(" + ", StringSplitOptions.RemoveEmptyEntries);
+            bool split = parts.Length > 1 && path.Length > 28;
+            var row = new Canvas { MinHeight = 68 + (split ? 21 * (parts.Length - 1) : 0) };
             list.Children.Add(row);
             Add(row, new Border { Background = colors.Edge }, 0, 0, 380, 1);
-            Add(row, Symbol(role, colors.Ink), 0, 19, 43, 43);
-            Add(row, Text(RoleName(role), 17, strong: true), 59, 14, 195, 27);
-            string path = Assignment(role);
-            var source = Text(Short(path, 29), 14, colors.Muted);
+            Add(row, Symbol(role, colors.Ink), 0, 12, 43, 43);
+            Add(row, Text(RoleName(role), 17, strong: true), 59, 8, 195, 27);
+            var source = Text(split ? string.Join("\n", parts) : path, 14, colors.Muted);
             source.ToolTip = path;
-            Add(row, source, 59, 42, 315, 28);
+            Add(row, source, 59, 34, 315, row.MinHeight - 38);
             pitLabels[role] = Text("", 14, colors.Muted, align: TextAlignment.Right);
-            Add(row, pitLabels[role], 245, 16, 133, 24);
+            Add(row, pitLabels[role], 245, 10, 133, 24);
         }
-        Add(inputs, Scroller(list), 26, 81, 402, 332);
-        Add(inputs, new Border { Background = colors.Edge }, 26, 420, 400, 1);
+        var sourceList = Scroller(list);
+        Add(inputs, sourceList, 26, 81, 402, 345);
+        Grow(sourceList);
+        reflow += d =>
+        {
+            double spare = Math.Max(0, 345 + d - list.Children.OfType<Canvas>().Sum(child => child.MinHeight));
+            double pad = Math.Floor(spare / list.Children.Count);
+            foreach (Canvas row in list.Children)
+            {
+                row.Height = row.MinHeight + pad;
+                foreach (FrameworkElement element in row.Children)
+                    if (element is not Border { Height: 1 })
+                        element.RenderTransform = new TranslateTransform(0, pad * .5);
+            }
+        };
+        Add(inputs, new Border { Background = colors.Edge }, 26, 435, 400, 1);
         foreach (bool braking in new[] { false, true })
         {
             int x = braking ? 240 : 26;
             string title = braking ? "刹车" : "油门";
-            Add(inputs, Text(title + (Map.Pedals == Source.Pad ? (braking ? "  LT" : "  RT") : (braking ? "  Z" : "  Y")), 16, strong: true), x, 446, 87, 25);
+            Add(inputs, Text(title + (Map.Pedals == Source.Pad ? (braking ? "  LT" : "  RT") : (braking ? "  Z" : "  Y")), 16, strong: true), x, 459, 87, 25);
             var amount = Text("—", 17, colors.Ink, true, align: TextAlignment.Right);
-            Add(inputs, amount, x + 77, 446, 109, 26);
+            Add(inputs, amount, x + 77, 459, 109, 26);
             var leds = new Segments(colors, braking);
-            Add(inputs, leds, x, 485, 186, 16);
+            Add(inputs, leds, x, 498, 186, 16);
             if (braking) { brake = amount; brakeBar = leds; } else { throttle = amount; throttleBar = leds; }
         }
-        if (Map.UsesPhone) phoneLink = PitAction(inputs, "手机连接", OpenPhonePanel, 26, 535, 191);
-        else PitAction(inputs, "＋ 添加设备", () => Navigate("devices"), 26, 535, 191);
-        if (Map.Hardware.Ports.Length > 0) PitAction(inputs, "外设连接与校准", ProbePorts, 229, 535, 198);
+        if (Map.UsesPhone) phoneLink = PitAction(inputs, "手机连接", OpenPhonePanel, 26, 548, 191);
+        else PitAction(inputs, "＋ 添加设备", () => Navigate("devices"), 26, 548, 191);
+        if (Map.Hardware.Ports.Length > 0) PitAction(inputs, "外设连接与校准", ProbePorts, 229, 548, 198);
         if (Map.Steering == Source.G7)
-            PitAction(inputs, "60° 手持快速校准", Calibrate, 229, Map.Hardware.Ports.Length > 0 ? 593 : 535, 198);
-        Add(inputs, Text(Map.UsesPad ? "需一只 XInput 手柄" : "无需 XInput 手柄", 15, colors.Muted), 26, 607, 198, 34);
+            PitAction(inputs, "60° 手持快速校准", Calibrate, 229, Map.Hardware.Ports.Length > 0 ? 606 : 548, 198);
+        Add(inputs, Text(Map.UsesPad ? "需一只 XInput 手柄" : "无需 XInput 手柄", 15, colors.Muted), 26, 620, 198, 34);
 
-        var stage = Panel(canvas, 513, 112, 1045, 670);
+        StretchPanel(inputs);
+        Lower(inputs, 420);
+
+        var stage = Panel(canvas, 513, 112, 1045, 690);
         PitSection(stage, "02", "转向检查");
         rangeInfo = Text("", 16, colors.Muted, true, align: TextAlignment.Right);
         deadzoneInfo = Text("", 16, colors.Muted, true, align: TextAlignment.Right);
@@ -128,28 +155,43 @@ internal sealed partial class MainWindow
         Add(stage, rangeInfo, 690, 27, 148, 29);
         Add(stage, deadzoneInfo, 847, 27, 165, 29);
         Add(stage, new Border { Background = colors.Edge }, 30, 82, 985, 1);
+        StretchPanel(stage);
+        road = new PitRoad(colors) { IsHitTestVisible = false };
+        Add(stage, road, 21, 161, 1003, 365);
+        Grow(road);
         gauge = new Gauge(colors) { Range = Current.Range };
-        Add(stage, gauge, 342.5, 155, 360, 360);
+        Add(stage, gauge, 324.5, 147, 396, 396);
+        reflow += extra =>
+        {
+            double size = PitMetrics.Diameter(extra);
+            gauge.Width = gauge.Height = size;
+            Canvas.SetLeft(gauge, (1045 - size) * .5);
+            Canvas.SetTop(gauge, (690 + extra - size) * .5);
+        };
         angleCaption = Text("", 15, colors.Muted, align: TextAlignment.Center);
-        Add(stage, angleCaption, 312.5, 92, 420, 28);
+        Add(stage, angleCaption, 312.5, 88, 420, 23);
         angle = Text("—", 43, colors.Ink, true, true, TextAlignment.Center);
         angle.TextWrapping = TextWrapping.NoWrap;
-        Add(stage, angle, 332.5, 111, 380, 55);
-        Add(stage, new Border
+        Add(stage, angle, 332.5, 105, 380, 53);
+        Add(stage, statusStrip = new Border
         {
             Background = colors.Recess,
             CornerRadius = new CornerRadius(4),
             BorderBrush = colors.Accent,
             BorderThickness = new Thickness(3, 0, 0, 0)
-        }, 88, 534, 869, 83);
+        }, 88, 547, 869, 83);
         pitState = Text("", 17, strong: true);
-        Add(stage, pitState, 106, 543, 500, 26);
+        Add(stage, pitState, 106, 556, 500, 26);
         liveNote = Text("", 14, colors.Muted);
-        Add(stage, liveNote, 106, 572, 532, 42);
-        Add(stage, Text($"Ctrl + Alt + {store.Settings.Hotkey}", 14, colors.Muted, true), 657, 564, 128, 27);
-        homeCenter = PitAction(stage, "一键回中", () => engine.Request("center"), 797, 552, 139, 46, true);
-        Add(stage, limitsInfo, 30, 634, 582, 29);
-        Identify(PitAction(stage, "波形与链路诊断  ›", () => { detailsOpen = true; Rebuild(); }, 831, 623, 187, 40), "diagnostics");
+        Add(stage, liveNote, 106, 585, 532, 42);
+        Add(stage, Text($"Ctrl + Alt + {store.Settings.Hotkey}", 14, colors.Muted, true), 657, 577, 128, 27);
+        homeCenter = PitAction(stage, "一键回中", () => engine.Request("center"), 797, 565, 139, 46, true);
+        Add(stage, limitsInfo, 30, 647, 582, 29);
+        var diagnose = PitAction(stage, "波形与链路诊断  ›", () => { detailsOpen = true; Rebuild(); }, 831, 636, 187, 40);
+        diagnose.Background = diagnose.BorderBrush = Brushes.Transparent;
+        diagnose.Foreground = colors.Muted;
+        Identify(diagnose, "diagnostics");
+        Lower(stage, 534);
         if (trace == null) trace = new Plot(colors, false);
         inputRate = Text("", 23, colors.Ink, true);
         outputRate = Text("", 23, colors.Accent, true);
@@ -161,8 +203,10 @@ internal sealed partial class MainWindow
     {
         var cover = new Canvas { Background = new SolidColorBrush(Color.FromArgb(180, 0, 0, 0)) };
         Add(canvas, cover, 0, 0, canvas.Width, canvas.Height);
+        Grow(cover);
         var panel = Panel(cover, 290, 125, 1020, 570);
-        Add(panel, Text("链路诊断   /   最近 5 秒", 23, strong: true), 26, 24, 555);
+        AnchorY((FrameworkElement)panel.Parent, .5);
+        Add(panel, Text("链路诊断   /   最近 150 次采样", 23, strong: true), 26, 24, 555);
         PitAction(panel, "返回底座", () => { detailsOpen = false; Rebuild(); }, 839, 18, 151);
         Add(panel, Text("转向角度", 15, colors.Accent), 28, 115, 108);
         Add(panel, Text("输入心跳", 15, colors.Good), 28, 201, 108);
@@ -187,13 +231,17 @@ internal sealed partial class MainWindow
 
     private void RefreshPit(Telemetry s, string status, Brush color)
     {
+        statusStrip.BorderBrush = color;
+        bool prompt = homeCenter.IsEnabled && s.Recenter;
+        homeCenter.Background = prompt ? colors.Solid : colors.Panel;
+        homeCenter.Foreground = prompt ? colors.SelectedInk : colors.Ink;
         Set(pitState, status + (s.Live ? "" : "   ·   未输出"), color);
         Set(sessionCaption, s.Game.Length > 0 ? "前台游戏  /  " + (store.Games.FirstOrDefault(g => g.Id == s.Game)?.Name ?? s.Game)
             : "当前没有白名单游戏在前台");
         if (homeStart.Tag is not bool running || running != s.Running)
         {
             homeStart.Tag = s.Running;
-            homeStart.Background = s.Running ? colors.Panel : colors.Accent;
+            homeStart.Background = s.Running ? colors.Panel : colors.Solid;
             homeStart.Foreground = s.Running ? colors.Ink : colors.SelectedInk;
         }
         foreach (var (role, label) in pitLabels)

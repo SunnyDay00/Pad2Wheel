@@ -50,6 +50,8 @@ internal sealed partial class MainWindow
         var cover = new Canvas { Background = new SolidColorBrush(Color.FromArgb(165, 0, 0, 0)) };
         Add(canvas, cover, 0, 0, canvas.Width, canvas.Height);
         var pairing = Panel(cover, (canvas.Width-1335)/2, (canvas.Height-428)/2, 1335, 428, true);
+        Grow(cover);
+        AnchorY((FrameworkElement)pairing.Parent,.5);
         Add(pairing, Text(phoneSteering ? Map.Dashboard == Source.Phone ? "手机转向与仪表" : "手机转向" : "手机仪表盘", 23, strong:true), 24, 20, 337);
         dashValue = Text("", 17, colors.Ready, strong: true);
         Add(pairing, dashValue, 374, 24, 500, 36);
@@ -73,7 +75,7 @@ internal sealed partial class MainWindow
         simpleGuide = new Canvas { Visibility = expanded ? Visibility.Collapsed : Visibility.Visible };
         Add(pairing, simpleGuide, 24, 207, 800, 156);
         Add(simpleGuide, Text(phoneSteering ? "手机平贴在转盘轴心，屏幕朝自己，锁定屏幕方向。" : "独立仪表盘  /  不读取手机运动传感器。", 17, strong:true), 0, 3, 806, 36);
-        Add(simpleGuide, Text(phoneSteering ? "电脑可以插网线。手机连同一路由器的 Wi-Fi，扫码后允许运动权限，再点首页「启动」。摆正静止半秒，松开扳机和按键，点「回中」。" : "需要仪表盘时，先启动转向设备，再回来扫码。手机只显示状态并支持回中，不替代手柄转向。", 16, colors.Muted), 0, 45, 803, 63);
+        Add(simpleGuide, Text(phoneSteering ? "电脑可以插网线。手机连同一路由器的 Wi-Fi，扫码后允许运动权限，再点首页「启动」。摆正静止半秒，松开已分配的输入，点「回中」。" : "需要仪表盘时，先启动转向设备，再回来扫码。手机只显示状态并支持回中，不替代转向来源。", 16, colors.Muted), 0, 45, 803, 63);
         Add(simpleGuide, Text("证书告警请先核对指纹。防火墙仅允许专用网络。连接失败请查看「网络与证书」。", 14, colors.Warm), 0, 115, 806, 40);
         pairingDetails = new Canvas { Visibility = expanded ? Visibility.Visible : Visibility.Collapsed };
         Add(pairing, pairingDetails, 24, 204, 828, 166);
@@ -194,7 +196,7 @@ internal sealed partial class MainWindow
             qrArea.Child = qrPending;
         }
         else if (active && !paired && qrArea.Child != codeImage) qrArea.Child = codeImage;
-        Set(phoneStatus, changingHost ? "正在切换连接…" : pairingError ?? (paired ? phoneSteering ? "已配对  /  断开后需重新回中" : "独立仪表盘已连接  /  手柄继续负责转向" :
+        Set(phoneStatus, changingHost ? "正在切换连接…" : pairingError ?? (paired ? phoneSteering ? "已配对  /  断开后需重新回中" : "独立仪表盘已连接  /  转向来源不变" :
             active ? phoneHost.HasPaired ? $"手机已断开 · {phoneHost.LastDisconnect}。请重新连接。" : "等待手机  /  扫码或在浏览器输入右侧地址和配对码" : selectedLan == null ? "未发现可用的局域网实体网卡，请连接 Wi-Fi 或网线后刷新。" : "未开启  /  无网络监听"));
         Set(pairCode, !active || paired ? "" : phoneHost.PinAvailable ? $"手输配对码    {phoneHost.PairCode}" : "请使用二维码重新连接");
     }

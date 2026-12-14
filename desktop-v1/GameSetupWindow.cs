@@ -124,10 +124,10 @@ internal sealed partial class MainWindow
     private void AddIsolationMaster(Canvas host)
     {
         var state = IsolationState(null, out string error);
-        Add(host, Text("防抢总闸", 14, strong: true), 20, 179, 170);
+        Add(host, Text("防抢总闸", 14, strong: true), 20, 12, 170);
         var summary = Text(error is not null ? "防抢备份需要检查" : !state.HasGames ? "Pad2Wheel 尚未管理防抢" :
             state.Paused ? "已暂停 · 保留游戏名单" : "生效中", 12, error is null ? colors.Muted : colors.Warm);
-        Add(host, summary, 20, 205, 206, 34);
+        Add(host, summary, 20, 42, 206, 42);
         bool external = false;
         var toggle = Action(state.Paused ? "恢复" : "暂停", () =>
         {
@@ -137,7 +137,7 @@ internal sealed partial class MainWindow
         toggle.IsEnabled = state.HasGames && error is null;
         if (error is not null) toggle.ToolTip = error;
         ToolTipService.SetShowOnDisabled(toggle, true);
-        Add(host, toggle, 219, 180, 72, 32);
+        Add(host, toggle, 219, 15, 85, 35);
         if (!verifying && error is null && !state.HasGames) host.Loaded += async (_, _) =>
         {
             try
