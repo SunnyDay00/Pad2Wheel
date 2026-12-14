@@ -1,5 +1,18 @@
 # Pad2Wheel
 
+## 普通用户快速开始 · Windows x64
+
+**已有 Matrix.2 完整试用包就无需编译。** 下载 `Pad2Wheel-Matrix-1.3.1-matrix.2-win-x64.zip` 后完整解压到新目录，双击 `Pad2Wheel.exe`。这是便携压缩包，主程序无需安装，也无需另装 .NET SDK、Python 或运行接收脚本。请保留全部 DLL 和 Matrix 子目录。
+
+本分支提供开发源码。Matrix.2 试用包单独分发，尚未作为上游正式版本发布。GitHub 的 **Code → Download ZIP** 只含源码，不含可直接运行的程序、固件镜像或刷写工具。
+
+1. 单独安装 [vJoy 2.2.2.0](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0)，设备 1 启用 X/Y/Z 和 16 个按钮。连接一只标准 Xbox 手柄。
+2. 在首页点「ESP32 · 蓝牙与刷写」。首次使用微雪 ESP32-S3-Matrix（4 MB）时先备份，通过 USB 进入下载模式，确认 COM 端口和板型后刷写。已刷同版 MatrixGyro 可跳过。
+3. 复位，BLE 扫描并选择 MatrixGyro，连接、选轴、摆正静止校准，点「分配转向 + Xbox」并归零。启动外设转向，松开按键和扳机后「一键回中」。游戏设为 360°，绑定 vJoy 的 X 转向、Y 油门和 Z 刹车。
+4. 断流后先安全停止，再重连、校准和手动回中。纯陀螺仪存在漂移。详见 [刷机、连接、迁移与排障](Matrix指南.md)。
+
+已交叉构建并完成模拟测试。真实 Windows 界面、BLE、USB 烧录、Xbox、vJoy 和游戏仍待实机验证。
+
 **把手柄、手机和自制外设，组合成一只 Windows 虚拟方向盘。**
 
 可以只用 GameSir G7 Pro，转动手柄控制方向，扳机控制油刹。也可以把手机固定在转盘中央，让手机负责转向和仪表，手柄继续管油刹与按键。接上独立踏板后只换油刹来源。不用手柄时，取消 XInput 按键和 LT/RT 辅助分配即可。
@@ -14,13 +27,15 @@
 
 ### 1. 准备 Windows 电脑
 
-若已有可信的自包含包，完整解压后运行 G7Pro.exe，按首次指引只读检查驱动，不需要 SDK。以下 SDK 和构建命令只针对源码用户。
+若已有可信的自包含包，完整解压后运行 Pad2Wheel.exe，按首次指引只读检查驱动，不需要 SDK。以下 SDK 和构建命令只针对源码用户。
 
 - Windows 11 x64、PowerShell 和 [.NET 10 x64 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。首次构建需联网还原 NuGet 依赖。
 - 单独安装 [vJoy 2.2.2.0](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0)，驱动和接口 DLL 要同版。启用**设备 1**，勾选 X、Y、Z 三轴，按钮建议设为 16 个（至少 14 个）。
 - [HidHide](https://github.com/nefarius/HidHide/releases) 仅在需要防止实体手柄与虚拟方向盘同时抢输入时使用，不是启动前提。换目录后检查程序路径是否仍获准读取手柄。
 
-### 2. 从源码编译并启动
+### 2. 仅开发者需要 · 从源码编译并启动
+
+Git 中不含刷机所需二进制文件。带刷机功能的完整构建请先按 [本地准备刷写文件](firmware/README.md#本地准备刷写文件) 校验并放置依赖。仅调试桌面端和 BLE 可跳过，缺少文件时无法刷写。
 
 下载并完整解压源码，或克隆仓库。退出旧版，在含有本文件的仓库根目录打开 PowerShell。先编译配套体感服务，再编译主程序：
 
@@ -29,10 +44,10 @@ powershell -NoProfile -File .\desktop-v1\Service\Build.ps1
 if ($LASTEXITCODE -ne 0) { throw '体感服务编译失败' }
 dotnet build .\desktop-v1\G7Pro.csproj -c Release
 if ($LASTEXITCODE -ne 0) { throw '主程序编译失败' }
-Start-Process .\desktop-v1\bin\Release\net10.0-windows\G7Pro.exe
+Start-Process .\desktop-v1\bin\Release\net10.0-windows10.0.19041.0\Pad2Wheel.exe
 ```
 
-为兼容原配置和驱动规则，程序仍叫 `G7Pro.exe`。请保留同目录的 `G7Pro.Motion.exe` 和依赖文件。升级前备份原程序与设备配置；登记外设后会使用新版 `devices.json`，旧程序不能直接读取。
+启动入口为 `Pad2Wheel.exe`。请保留同目录的 `G7Pro.Motion.exe` 和依赖文件。升级前备份原程序与设备配置；登记外设后会使用新版 `devices.json`，旧程序不能直接读取。
 
 ### 3. 选择一种开法
 
@@ -65,7 +80,7 @@ Start-Process .\desktop-v1\bin\Release\net10.0-windows\G7Pro.exe
 | [外设库](docs/INPUT-PROVIDERS.md) | 登记 USB 串口、游戏 HID 或可信本机桥接，在首页读取能力，再按控件分配 | 支持协议 1 的串口 JSON，以及单报告、周期上报的部分标准游戏 HID；不支持任意 USB 设备 |
 | 换挡与辅助 | 默认沿用主按键；有独立踏板后，可将 LT / RT 映射为降挡和升挡对应的 vJoy 键 | 可设按下、释放阈值。手刹映射为数字键，不是额外模拟轴 |
 
-自制设备可自行描述轴、量程和按钮，无需为每个型号修改主程序。非标准协议可通过自行运行的可信桥接转换；没有内置自制板 Wi-Fi / BLE 配对驱动。已分配设备断流时停止输出，不会悄悄切回另一台。没有硬件也可用[独立模拟器](examples/Bridge/)验证协议。
+自制设备可自行描述轴、量程和按钮，无需为每个型号修改主程序。非标准协议可通过自行运行的可信桥接转换；本版本另内置 MatrixGyro BLE 通知接收和 USB 刷写。已分配设备断流时停止输出，不会悄悄切回另一台。没有硬件也可用[独立模拟器](examples/Bridge/)验证协议。
 
 ## 验证范围
 
@@ -78,7 +93,7 @@ Start-Process .\desktop-v1\bin\Release\net10.0-windows\G7Pro.exe
 
 ```powershell
 $checkDir = Join-Path ([IO.Path]::GetTempPath()) ('Pad2Wheel-check-' + [guid]::NewGuid().ToString('N'))
-$check = Start-Process -FilePath .\desktop-v1\bin\Release\net10.0-windows\G7Pro.exe -ArgumentList ('--verify "' + $checkDir + '"') -PassThru -Wait -WindowStyle Hidden
+$check = Start-Process -FilePath .\desktop-v1\bin\Release\net10.0-windows10.0.19041.0\Pad2Wheel.exe -ArgumentList ('--verify "' + $checkDir + '"') -PassThru -Wait -WindowStyle Hidden
 Get-Content -LiteralPath (Join-Path $checkDir '本机验收.txt') -Encoding UTF8
 if ($check.ExitCode -ne 0) { throw 'Pad2Wheel 自测失败' }
 ```
@@ -106,3 +121,9 @@ powershell -NoProfile -File .\m1-wheel\FH4-震动试验-Xbox\Build.ps1
 ```
 
 </details>
+
+## Matrix.2 升级说明
+
+请安全退出旧版并解压至新目录，运行根目录 Pad2Wheel.exe。请勿覆盖安装或单独改名。重新创建桌面快捷方式，将第三方启动器、开机启动项及按路径放行的系统规则指向这个新入口。HidHide 用户先在 Applications 中确认允许新程序的完整路径读取手柄，再启用隐藏。验证新版本后按需移除旧路径。游戏白名单仍指向游戏本身，不要添加底座。新旧底座及体感服务进程均排除在游戏匹配之外。
+
+保留原配置目录 %LOCALAPPDATA%\OpenBot\G7ProWheel\V1 和 G7Pro.Motion.exe，后者供旧 G7 专用服务按既有安装名称查找和清理。Matrix + Xbox 模式无需手动启动该服务。本次固件未变，已刷此前 MatrixGyro 的设备不用重刷。

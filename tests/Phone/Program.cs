@@ -46,6 +46,7 @@ namespace G7Pro
 
         static async Task Main(string[] args)
         {
+            if (args is ["--matrix",var folderPath]) { await TestMatrix(folderPath); return; }
             if (args is ["--browser-fixture"]) { await BrowserFixture(); return; }
             if (args is ["--shipping", var dll, var example]) { await ShippingProbe(Path.GetFullPath(dll),Path.GetFullPath(example)); return; }
             if (args is ["--bridges", var folder]) { TestPorts(); await TestBridges(Path.GetFullPath(folder)); return; }

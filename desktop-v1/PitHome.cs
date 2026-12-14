@@ -142,7 +142,7 @@ internal sealed partial class MainWindow
         if (Map.Hardware.Ports.Length > 0) PitAction(inputs, "外设连接与校准", ProbePorts, 229, 548, 198);
         if (Map.Steering == Source.G7)
             PitAction(inputs, "60° 手持快速校准", Calibrate, 229, Map.Hardware.Ports.Length > 0 ? 606 : 548, 198);
-        Add(inputs, Text(Map.UsesPad ? "需一只 XInput 手柄" : "无需 XInput 手柄", 15, colors.Muted), 26, 620, 198, 34);
+        PitAction(inputs, "ESP32 · 蓝牙与刷写", OpenMatrix, 26, 606, 191);
 
         StretchPanel(inputs);
         Lower(inputs, 420);

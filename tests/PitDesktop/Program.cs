@@ -250,7 +250,7 @@ static class PitDesktop
             Environment.GetEnvironmentVariable("P2W_ISOLATED_DESKTOP") != "1") return 2;
         folder = Path.Combine(Path.GetFullPath(output), "pointer-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
-        assembly = Assembly.Load("G7Pro");
+        assembly = Assembly.Load("Pad2Wheel");
         Require(File.ReadAllBytes(expected).SequenceEqual(File.ReadAllBytes(assembly.Location)), "not the reviewed desktop assembly");
         Application.ResourceAssembly = assembly;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };

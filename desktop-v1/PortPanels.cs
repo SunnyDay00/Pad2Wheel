@@ -13,7 +13,7 @@ internal sealed partial class MainWindow
     private static string Short(string value, int n = 18) => value.Length <= n ? value : value[..(n - 5)] + "…" + value[^4..];
     private static string PortName(Port p) => p.Type switch
     {
-        "com" => p.Address, "hid" => "HID " + p.Address[..6], _ => "本机桥接 " + Short(p.Address)
+        "matrix" => "MatrixGyro BLE", "com" => p.Address, "hid" => "HID " + p.Address[..6], _ => "本机桥接 " + Short(p.Address)
     };
     private static string AuxiliarySummary(DeviceMap map) =>
         map.Buttons == Source.None ? "未分配" : "沿用主按键";

@@ -14,6 +14,19 @@ internal static partial class Verification
     {
         const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
         var dll = Assembly.LoadFrom(binary);
+        Require(dll.GetName().Name=="Pad2Wheel" && dll.EntryPoint?.Name=="Main" &&
+            dll.EntryPoint.DeclaringType.FullName=="G7Pro.Program","managed entry point");
+        var assets=dll.GetManifestResourceNames();
+        foreach(var resource in new[]{"Pad2Wheel.g.resources","G7Pro.Phone.html","G7Pro.TruckBindings.sii","G7Pro.ForzaWheel.xml"})
+            Require(assets.Contains(resource),resource);
+        using(var reader=new System.Resources.ResourceReader(dll.GetManifestResourceStream("Pad2Wheel.g.resources")))
+        {
+            var keys=new List<string>();
+            var it=reader.GetEnumerator();
+            while(it.MoveNext()) keys.Add((string)it.Key);
+            foreach(var key in new[]{"pitcontrols.baml","assets/wheel.png","assets/g7pro.ico"}) Require(keys.Contains(key),key);
+        }
+        Console.WriteLine("PASS: Pad2Wheel.Main, WPF styles, artwork, game and phone resources");
         Type TypeOf(string name) => dll.GetType("G7Pro."+name,true);
         object Make(string name,params object[] args) => Activator.CreateInstance(TypeOf(name),all,null,args,null);
         object Get(object obj,string name) => obj.GetType().GetProperty(name,all).GetValue(obj);
@@ -111,6 +124,6 @@ internal static partial class Verification
         }
         finally { if (Directory.Exists(scratch)) Directory.Delete(scratch,true); }
         Require(Digest().SequenceEqual(hash),"binary changed");
-        Console.WriteLine("PASS: unchanged shipping G7Pro.dll / real draft, persisted profiles + two processes + held disconnect + swapped hardware contract. SHA256 "+Convert.ToHexString(hash));
+        Console.WriteLine("PASS: unchanged shipping Pad2Wheel.dll / real draft, persisted profiles + two processes + held disconnect + swapped hardware contract. SHA256 "+Convert.ToHexString(hash));
     }
 }

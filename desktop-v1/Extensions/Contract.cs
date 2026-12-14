@@ -46,6 +46,7 @@ internal sealed record Port(string Type, string Address, Descriptor Identity = n
 {
     internal bool Valid => (Identity == null || Identity.Valid) && Address != null && (Type switch
     {
+        "matrix" => Address == "MatrixGyro" && MatrixHub.Identity.Matches(Identity),
         "pipe" => Descriptor.KeyOk(Address),
         "com" => Regex.IsMatch(Address, @"\ACOM[1-9][0-9]{0,3}\z"),
         "hid" => Address.Length == 32 && Address.All(char.IsAsciiHexDigit),
@@ -54,6 +55,7 @@ internal sealed record Port(string Type, string Address, Descriptor Identity = n
     internal LiveProvider Create()
     {
         if (!Valid) throw new InvalidDataException("设备地址或能力无效。");
+        if (Type == "matrix") return new MatrixProvider(this);
         return Type == "hid" ? new GenericHIDProvider(this) : new SerialProtocolProvider(this);
     }
 }

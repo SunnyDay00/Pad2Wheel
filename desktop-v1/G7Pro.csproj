@@ -1,21 +1,25 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <None Update="导出闪退诊断.cmd" CopyToPublishDirectory="Always"/>
+    <Content Include="Matrix/**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always"/>
+    <KnownFrameworkReference Update="Microsoft.NETCore.App;Microsoft.WindowsDesktop.App;Microsoft.WindowsDesktop.App.WPF;Microsoft.AspNetCore.App" LatestRuntimeFrameworkVersion="10.0.16" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="QRCoder" Version="1.6.0" />
     <EmbeddedResource Include="Phone/index.html" LogicalName="G7Pro.Phone.html" />
   </ItemGroup>
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <AssemblyName>G7Pro</AssemblyName>
+    <AssemblyName>Pad2Wheel</AssemblyName>
+    <RootNamespace>G7Pro</RootNamespace>
     <Product>Pad2Wheel</Product>
     <AssemblyTitle>Pad2Wheel</AssemblyTitle>
     <Description>Pad2Wheel · 多源虚拟方向盘</Description>
-    <Version>1.3.1</Version>
+    <Version>1.3.1-matrix.2</Version>
     <PlatformTarget>x64</PlatformTarget>
     <DefaultItemExcludes>$(DefaultItemExcludes);Service/**;artifacts/**;release/**</DefaultItemExcludes>
   </PropertyGroup>

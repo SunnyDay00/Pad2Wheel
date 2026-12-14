@@ -26,7 +26,7 @@
 - Id 必须为每个物理设备提供稳定且不同的身份，不能只用机型。名称、Id、控件名为 1–40 个英文字母、数字、点、短横线或下划线。最多 16 轴、32 键，不得重名。轴键数组顺序必须与描述一致，未用数组发空数组。值须有限且在声明范围内，按钮必须是整数 0 或 1。无 Center 的轴按 [0,1] 归一化；带 Center 的双向轴按 [-1,1]，中心为 0。协议不代替手机原始六轴、时间戳和多圈角链路。
 - 每次打开连接应发送描述；持续输出的串口固件建议每秒重发相同描述，以便在半途打开时识别。允许最多 511 行前导，描述变化直接拒绝。描述不是心跳。每帧 Seq 从正整数递增，可选 Ms 是设备单调毫秒值。不要重放、倒序、重发上一帧冒充新鲜数据。建议 50–60 Hz，并按波特率调整总字节数。主机按单调接收时间判定，200 ms 无新快照即中断；串口重新连接可重置序号。桥接程序必须在上游设备掉线时停止发送并断开，绝不能靠重复最后状态续命。
 - HID 走 Windows hid.dll 的预解析能力表及 HidP_GetData，不依赖某一个字节布局。当前限定 Generic Desktop 顶层 joystick、gamepad、multi-axis，单一完整且周期上报的输入报告。支持普通绝对轴 0x30–0x38、Simulation Controls 0xC4–0xC8 和按钮页 1–32。排除常见 vJoy、XInput 接口；不支持键鼠、相对轴、只在变化时上报的设备、多报告拼装、厂商私有报文或任意 HID。此类设备可由自建桥接做转换，并用可靠的上游在线检测输出完整快照。识别路径或能力变化必须重新确认。
-- Wi-Fi / BLE 自制板可由可信的本机桥接处理自己的配对、加密、数据校验和失联检测，再转换为此协议。当前**没有**内置 Wi-Fi / BLE 设备发现和自定义协议驱动；不要复用手机 WSS。新增传输层只需生产相同的 Descriptor / ProviderSample，不应直接写 vJoy。
+- Wi-Fi / BLE 自制板可由可信的本机桥接处理自己的配对、加密、数据校验和失联检测，再转换为此协议。本分支已为 MatrixGyro 提供专用 BLE 接收和转向通道，其他自制协议仍需自行适配；不要复用手机 WSS。新增传输层只需生产相同的 Descriptor / ProviderSample，不应直接写 vJoy。
 
 ## 不接硬件的例子
 
@@ -47,8 +47,8 @@ dotnet examples/Bridge/bin/Debug/net10.0/Bridge.dll levers examples/Bridge/lever
 dotnet build examples/Bridge
 dotnet run --project tests/Phone
 dotnet run --project tests/Phone --no-build -- --bridges examples/Bridge
-# 使用框架依赖的 Release 输出，传入实际 G7Pro.dll 路径
-dotnet run --project tests/Phone --no-build -- --shipping .\artifacts\test\G7Pro.dll examples/Bridge
+# 使用 Release 输出，传入实际 Pad2Wheel.dll 路径
+dotnet run --project tests/Phone --no-build -- --shipping .\artifacts\test\Pad2Wheel.dll examples/Bridge
 ```
 
 最后一项加载编译后的实际程序程序集，确认同一哈希下可读持久化配置、接入两个独立进程、带输出拔掉、换另一种声明再接入。测试用子进程标准输出替代命名管道句柄，经过真实解析与合成代码。HID 验证为描述符和数据夹具；XInput 震动使用模拟写入端和真实回环 UDP。Windows WPF 画面、驱动、USB 拔插、命名管道、握把力度和游戏内表现未因此得到实机验证。

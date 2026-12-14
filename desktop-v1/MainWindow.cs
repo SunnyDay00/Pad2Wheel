@@ -92,6 +92,7 @@ internal sealed partial class MainWindow : Window
         DpiChanged += (_, _) => Dispatcher.InvokeAsync(FitWorkingArea, DispatcherPriority.Loaded);
         Closed += (_, _) =>
         {
+            matrix.Dispose();
             timer.Stop();
             SubscribeRendering(false);
             if (hook is not null)
@@ -579,7 +580,16 @@ internal sealed partial class MainWindow : Window
             engine.Start(true, Map.Bind(phoneHost.Input));
             return;
         }
-        if (Map.Steering == Source.External) { engine.Start(true,Map.Bind(null)); return; }
+        if (Map.Steering == Source.External)
+        {
+            if(Map.Hardware.Used.Any(p=>p.Type=="matrix"))
+            {
+                var gyro=G7Pro.Extensions.MatrixHub.Sensor;
+                lock(gyro) if(!gyro.Fresh(Environment.TickCount64)||!gyro.Ready)
+                { Banner("先点 ESP32 · 蓝牙与刷写，连接开发板并静止校准。"); return; }
+            }
+            engine.Start(true,Map.Bind(null)); return;
+        }
         if (!ServiceAccess.Admin)
         {
             if(draft?.Dirty==true) { Banner("提权会重启软件，请先保存或放弃设备草稿。"); return; }

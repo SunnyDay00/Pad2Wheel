@@ -83,7 +83,7 @@ internal sealed partial class MainWindow
             try
             {
                 string processName = process.Text.Trim();
-                if (!GameExecutable.ValidFileName(processName) && (creating || processName.Length > 0 || allowed.IsChecked == true))
+                if ((!GameExecutable.ValidFileName(processName) || GameExecutable.IsLauncher(processName)) && (creating || processName.Length > 0 || allowed.IsChecked == true))
                     throw new InvalidOperationException("请选择游戏主程序，或填写正确的 .exe 文件名。");
                 int template = preset.SelectedIndex;
                 string guide = (creating ? template - 2 : template) switch { 1 => "fh5", 2 => "beam", _ => null };
