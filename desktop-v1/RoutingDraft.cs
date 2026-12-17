@@ -18,6 +18,7 @@ internal sealed class RoutingDraft(DeviceMap baseline)
     private static bool Equivalent(DeviceMap a, DeviceMap b) =>
         ReferenceEquals(a, b) || a.Devices == b.Devices && a.Steering == b.Steering &&
         a.Pedals == b.Pedals && a.Buttons == b.Buttons && a.Dashboard == b.Dashboard &&
+        a.ActiveSlot == b.ActiveSlot && a.PhoneAdded == b.PhoneAdded && a.SavedPads.SequenceEqual(b.SavedPads) &&
         a.Hardware.Ports.SequenceEqual(b.Hardware.Ports) &&
         a.Hardware.Routes.Length == b.Hardware.Routes.Length &&
         a.Hardware.Routes.All(b.Hardware.Routes.Contains);
@@ -81,6 +82,14 @@ internal sealed class RoutingDraft(DeviceMap baseline)
 
     internal sealed record Pin(Source Kind, string Device = "", string Input = "", bool Axis = false)
     {
+        internal static readonly Pin[] MatrixAxes = MatrixHub.Identity.Axes.Select(axis =>
+            new Pin(Source.External, MatrixHub.Identity.Id, axis.Key, true) { IsMatrix = true }).ToArray();
+        internal static readonly Pin Mixed = new(Source.External, MatrixHub.Identity.Id, MatrixHub.Mixed, true) { IsMatrix = true };
+        internal static Pin Matrix(string axis) => axis == MatrixHub.Mixed ? Mixed : MatrixAxes.Single(p => p.Input == axis);
+        internal bool IsMatrix { get; private init; }
+        internal GamepadDevice Controller { get; init; }
+        internal bool Discovered { get; init; }
+
         // An external axis/key is an exclusive physical input. Built-in gamepad
         // and phone endpoints may fan out according to the transport contract.
         internal bool Available(DeviceMap map, Role role, int slot)
@@ -93,21 +102,39 @@ internal sealed class RoutingDraft(DeviceMap baseline)
 
         internal bool Supports(DeviceMap map, Role role)
         {
-            if (Kind != Source.External) return map.Has(Kind) && DeviceMap.Can(Kind, role);
+            if (IsMatrix) return role == Role.Steering && (MatrixAxes.Contains(this) || this == Mixed && MatrixHub.Mount(map) != null);
+            if (Kind != Source.External) return (map.Has(Kind) || Discovered || Controller != null) && DeviceMap.Can(Kind, role);
             if (role == Role.Dashboard) return false;
             if (Device == Binding.XInput)
                 return role == Role.Auxiliary && Axis && Input is "LT" or "RT" && map.Has(Source.Pad) && map.Pedals == Source.External;
-            var d = map.Hardware.Ports.FirstOrDefault(p => p.Identity?.Id == Device)?.Identity;
+            var d = map.Hardware.Ports.FirstOrDefault(p => p.Type != "matrix" && p.Identity?.Id == Device)?.Identity;
             return d != null && (Axis ? d.Axes.Any(a => a.Key == Input) : (role is Role.Buttons or Role.Auxiliary) && d.Buttons.Contains(Input));
         }
     }
 
-    internal static IEnumerable<Pin> Pins(DeviceMap map)
+    // Discovery adds choices to the saved inventory. Losing a connection must
+    // never remove a configured control or make an existing wire uneditable.
+    internal static IEnumerable<Pin> Pins(DeviceMap map, Source connected = Source.None, bool matrixOnline = false,
+        GamepadDevice[] detected = null)
     {
-        foreach (var source in DeviceMap.Supported.Where(map.Has)) yield return new(source);
+        if (matrixOnline || MatrixHub.Registered(map))
+        {
+            foreach (var axis in Pin.MatrixAxes) yield return axis;
+            if (MatrixHub.Mount(map) != null) yield return Pin.Mixed;
+        }
+        foreach (var source in DeviceMap.Supported)
+        {
+            if (map.Has(source)) yield return new(source);
+            else if (connected.HasFlag(source) && !(source == Source.Pad && detected is { Length: > 0 }))
+                yield return new(source) { Discovered = true };
+        }
+        foreach (var pad in map.SavedPads.Concat(detected ?? []).DistinctBy(p => (p.Slot, p.Vendor, p.Product)))
+            if (!pad.Matches(map.SelectedPad))
+                yield return new(Source.Pad) { Controller = pad };
         if (map.Has(Source.Pad) && map.Pedals == Source.External)
             foreach (var key in new[] { "LT", "RT" }) yield return new(Source.External, Binding.XInput, key, true);
-        foreach (var d in map.Hardware.Ports.Select(p => p.Identity).OfType<Descriptor>())
+        foreach (var d in map.Hardware.Ports.Where(p => p.Type != "matrix")
+            .Select(p => p.Identity).OfType<Descriptor>())
         {
             foreach (var axis in d.Axes) yield return new(Source.External, d.Id, axis.Key, true);
             foreach (var key in d.Buttons) yield return new(Source.External, d.Id, key);
@@ -127,7 +154,9 @@ internal sealed class RoutingDraft(DeviceMap baseline)
             // external pair can exist without a binding on this particular socket.
             Source At(DeviceMap map) => Slot != 0 && map[Role] == Source.External && !Bindings(map).Any()
                 ? Source.None : map[Role];
-            return At(from) != At(to) || !Bindings(from).OrderBy(b => b.Output).SequenceEqual(Bindings(to).OrderBy(b => b.Output));
+            return At(from) != At(to) || from.SelectedPad != to.SelectedPad &&
+                (At(to) == Source.Pad || Bindings(to).Any(b => b.Device == Binding.XInput)) ||
+                !Bindings(from).OrderBy(b => b.Output).SequenceEqual(Bindings(to).OrderBy(b => b.Output));
         }
         internal string[] Origins(DeviceMap value)
         {
@@ -138,7 +167,7 @@ internal sealed class RoutingDraft(DeviceMap baseline)
     }
     internal static readonly Destination[] Sockets = [
         new(Role.Steering,0,"转向"),new(Role.Pedals,1,"油门"),new(Role.Pedals,2,"刹车"),
-        new(Role.Buttons,0,"主按键"),new(Role.Auxiliary,0,"换挡与辅助"),new(Role.Dashboard,0,"手机仪表盘")];
+        new(Role.Buttons,0,"主按键"),new(Role.Auxiliary,0,"换挡与辅助"),new(Role.Dashboard,0,"仪表盘")];
 
     internal static string[] Replaced(DeviceMap from, DeviceMap to)
     {
@@ -150,7 +179,7 @@ internal sealed class RoutingDraft(DeviceMap baseline)
 
     internal static DeviceMap Preset(DeviceMap map, Source steering, bool controller)
     {
-        if (steering is not (Source.Phone or Source.G7)) throw new InvalidOperationException("未知转向预设。");
+        if (steering is not (Source.Phone or Source.G7 or Source.Pad)) throw new InvalidOperationException("未知转向预设。");
         var next = (map.Has(steering) ? map : map.Add(steering)).Assign(Role.Steering, steering);
         if (controller)
         {
@@ -169,8 +198,17 @@ internal sealed class RoutingDraft(DeviceMap baseline)
     {
         if (!pin.Supports(Value, role)) throw new InvalidOperationException("这个输入与所选通道不兼容。");
         if (!pin.Available(Value, role, output)) throw new InvalidOperationException("这个输入已分配。先断开旧线，再连接到新用途。");
+        if (pin.IsMatrix)
+        {
+            if (output != 0) throw new InvalidOperationException("开发板仅支持转向轴。");
+            return MatrixHub.Steer(Value, pin.Input, prior: MatrixHub.Selected(Original));
+        }
         if (pin.Kind != Source.External)
-            return Value[role] == pin.Kind ? Value : Value.Assign(role, pin.Kind);
+        {
+            var selected = pin.Controller != null ? Value.SelectPad(pin.Controller) :
+                Value.Has(pin.Kind) ? Value : Value.Add(pin.Kind);
+            return selected[role] == pin.Kind ? selected : selected.Assign(role, pin.Kind);
+        }
         var old = Value.Hardware.Routes.FirstOrDefault(b => b.Role == role && b.Output == output);
         if (old?.Device == pin.Device && old.Input == pin.Input) return Value;
         // Undoing a connection by hand should not silently zero a previously
@@ -196,6 +234,10 @@ internal sealed class RoutingDraft(DeviceMap baseline)
     // Include secondary changes such as losing LT/RT mappings and shadowed XInput keys.
     internal static IEnumerable<string> Changes(DeviceMap from, DeviceMap to)
     {
+        foreach (var pad in from.SavedPads.Except(to.SavedPads)) yield return "移除手柄  ·  " + pad.Label;
+        foreach (var pad in to.SavedPads.Except(from.SavedPads)) yield return "添加手柄  ·  " + pad.Label;
+        if (from.SelectedPad != to.SelectedPad && to.Has(Source.Pad))
+            yield return "当前手柄  ·  " + (from.Has(Source.Pad) ? from.PadName : "未分配") + "  →  " + to.PadName;
         var before = LogicalOutput.Table(from);
         var after = LogicalOutput.Table(to);
         for (int i = 0; i < before.Length; i++)

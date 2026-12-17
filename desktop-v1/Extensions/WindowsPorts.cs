@@ -36,6 +36,44 @@ internal static class WindowsPorts
         using var key = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DEVICEMAP\SERIALCOMM");
         return key?.GetValueNames().Select(n => key.GetValue(n) as string).Where(s => new Port("com", s).Valid).Distinct().Order().ToArray() ?? [];
     }
+    internal static string[] EspUsbPorts()
+    {
+        // Match the S3 native USB Serial/JTAG interface. Its presence is only
+        // a candidate; the MGY1 frame check identifies the Matrix firmware.
+        using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB\VID_303A&PID_1001&MI_00");
+        if (key == null) return [];
+        var present = Com();
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in key.GetSubKeyNames())
+        {
+            using var settings = key.OpenSubKey(id + @"\Device Parameters");
+            if (settings?.GetValue("PortName") is string name && present.Contains(name)) result.Add(name);
+        }
+        return result.ToArray();
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool WaitNamedPipe(string name, uint timeout);
+
+    // Only check registered endpoints. Do not open a serial stream or consume
+    // a bridge client just to populate the channel picker.
+    internal static HashSet<Port> Present(Port[] ports)
+    {
+        var result = new HashSet<Port>();
+        var com = ports.Any(p => p.Type == "com") ? Com() : [];
+        var hid = ports.Any(p => p.Type == "hid") ? Hid().Select(h => h.Key).ToArray() : [];
+        foreach (var port in ports)
+        {
+            bool present = port.Type switch
+            {
+                "com" => com.Contains(port.Address, StringComparer.OrdinalIgnoreCase),
+                "hid" => hid.Contains(port.Address, StringComparer.OrdinalIgnoreCase),
+                "pipe" => WaitNamedPipe(@"\\.\pipe\P2W." + port.Address, 1) || Marshal.GetLastWin32Error() == 121,
+                _ => false
+            };
+            if (present) result.Add(port);
+        }
+        return result;
+    }
     internal static Stream OpenCom(string name)
     {
         if (!Com().Contains(name)) throw new IOException("未发现串口。");
@@ -51,6 +89,20 @@ internal static class WindowsPorts
         }
         catch { handle.Dispose(); throw; }
     }
+    internal static string HidKey(string path) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())))[..32];
+
+    internal static bool G7ReceiverPresent()
+    {
+        // GUID_DEVINTERFACE_USB_DEVICE. The receiver exposes a generic Xbox
+        // interface as well, which alone cannot identify the motion hardware.
+        var usb = new Guid("a5dcbf10-6530-11d2-901f-00c04fb951ed");
+        if (CM_Get_Device_Interface_List_Size(out int n, ref usb, null, 0) != 0 || n is < 2 or > 1048576) return false;
+        var data = new char[n];
+        return CM_Get_Device_Interface_List(ref usb, null, data, n, 0) == 0 &&
+            new string(data).Contains(@"USB#VID_3537&PID_1004#", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static IEnumerable<(string Key,string Path)> Hid()
     {
         HidD_GetHidGuid(out var guid);
@@ -62,7 +114,7 @@ internal static class WindowsPorts
             var canonical = path.ToUpperInvariant();
             if (!canonical.StartsWith(@"\\?\HID#VID_", StringComparison.Ordinal) || canonical.Contains("VID_1234&PID_BEAD") ||
                 canonical.Contains("&IG_")) continue; // vJoy or XInput
-            yield return (Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..32], path);
+            yield return (HidKey(canonical), path);
         }
     }
     internal static SafeFileHandle Open(string path, bool read)

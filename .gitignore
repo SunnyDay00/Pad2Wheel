@@ -8,8 +8,9 @@ release/
 *.log
 *.bak
 
-# Local flash payload and generated firmware toolchain
-/desktop-v1/Matrix/
+# Ship only the reviewed image. Keep host tools and local builds out of Git.
+/desktop-v1/Matrix/*
+!/desktop-v1/Matrix/MatrixGyro.bin
 /firmware/*.bin
 /firmware/out/
 /firmware/esp32-*/

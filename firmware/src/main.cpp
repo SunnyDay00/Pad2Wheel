@@ -45,8 +45,22 @@ struct Callbacks: BLEServerCallbacks {
   void onDisconnect(BLEServer*) override {connected=false; restartAdv=true;}
 };
 BLECharacteristic *dataChar;
+
+// USB CDC is a byte stream. Frame the original little-endian BLE payload with
+// a versioned sync word and CRC-16/CCITT-FALSE so readers can join mid-stream.
+uint16_t frameCRC(const uint8_t *data, size_t length){
+  uint16_t crc=0xffff;
+  while(length--){
+    crc^=uint16_t(*data++)<<8;
+    for(int bit=0;bit<8;bit++)
+      crc=(crc&0x8000) ? (crc<<1)^0x1021 : crc<<1;
+  }
+  return crc;
+}
+
 void setup(){
   Serial.begin(115200);
+  Serial.setTxTimeoutMs(1);
   Wire.begin(11,12,400000);
   delay(150);
   waitGyro();
@@ -64,18 +78,35 @@ void setup(){
 }
 void loop(){
   static uint32_t last=0,seq=0;
+  static uint32_t disconnectedAt=0;
+  static bool advertisingPending=false;
+  uint32_t now=millis();
   if(restartAdv.exchange(false)){
-    delay(250);
+    disconnectedAt=now;
+    advertisingPending=true;
+  }
+  if(advertisingPending && now-disconnectedAt>=250){
+    advertisingPending=false;
     if(!connected) BLEDevice::startAdvertising();
   }
-  uint32_t now=millis();
-  if(!connected || now-last<20){delay(1);return;}
+  if(now-last<20){delay(1);return;}
   last=now;
-  uint8_t frame[14];
+  uint8_t packet[20]={'M','G','Y','1'};
+  uint8_t *frame=packet+4;
+  const bool ble=connected.load();
+  const bool usb=Serial && Serial.availableForWrite()>=int(sizeof(packet));
+  if(!ble && !usb)return;
   if(!readBytes(0x3b,frame+8,6)){delay(100);waitGyro();return;}
   memcpy(frame,&seq,4);
   memcpy(frame+4,&now,4);
   ++seq;
-  dataChar->setValue(frame,sizeof(frame));
-  dataChar->notify();
+  if(usb){
+    const uint16_t crc=frameCRC(frame,14);
+    memcpy(packet+18,&crc,2);
+    Serial.write(packet,sizeof(packet));
+  }
+  if(ble){
+    dataChar->setValue(frame,14);
+    dataChar->notify();
+  }
 }

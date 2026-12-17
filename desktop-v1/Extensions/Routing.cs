@@ -15,6 +15,12 @@ internal sealed record Binding(Role Role, string Device, string Input, int Outpu
         double position = Math.Clamp((fraction - Low) / (High - Low), 0, 1);
         return Reverse ? 1 - position : position;
     }
+    internal double MatrixDegrees(double value)
+    {
+        double span = value < 0 ? 1 - 2 * Low : 2 * High - 1;
+        double turn = Math.Clamp(value / (span > 0 ? span : 1), -1, 1);
+        return (Reverse ? -turn : turn) * Degrees / 2;
+    }
 }
 
 internal sealed record Rack(Port[] Ports, Binding[] Routes)
@@ -81,12 +87,18 @@ internal sealed class ExtensionBus : IDisposable
     private bool ready;
     internal string Problem { get; private set; }
     internal AbsoluteSource Steering { get; }
+    private readonly int matrixIndex;
+    internal bool MatrixSteering => matrixIndex >= 0;
+    internal string CenterMatrix(bool apply) => MatrixSteering && readers[matrixIndex] is MatrixProvider board
+        ? board.Center(apply) : "input";
     internal ExtensionBus(Rack rack, XInputPad pad, Func<Port,LiveProvider> factory = null)
     {
         this.rack = rack;
         this.pad = pad;
         create = factory ?? (p => p.Create());
         ports = rack.Used.ToArray();
+        matrixIndex = Array.FindIndex(ports, p => p.Type == "matrix" &&
+            rack.Routes.Any(r => r.Role == Role.Steering && r.Device == p.Identity.Id));
         readers = ports.Select(create).ToArray();
         foreach (var port in rack.Used)
             foreach (var a in port.Identity.Axes.Where(a => a.Center != null)) signed.Add((port.Identity.Id,a.Key));
@@ -152,7 +164,12 @@ internal sealed class ExtensionBus : IDisposable
                 value = batch[r.Device].Buttons[r.Input];
             double normalized = r.Position(value, signed.Contains((r.Device,r.Input)));
             if (r.Role == Role.Steering)
-                Steering.Offer(batch[r.Device].Clock.ReceivedAt, (normalized - .5) * r.Degrees);
+            {
+                // A reset gyro always reads zero. Keep it at the virtual center
+                // even if the two physical travel limits were learned separately.
+                Steering.Offer(batch[r.Device].Clock.ReceivedAt,
+                    MatrixSteering ? r.MatrixDegrees(value) : (normalized - .5) * r.Degrees);
+            }
             else if (r.Role == Role.Pedals)
             {
                 if (r.Output == 1) result.Throttle = (byte)Math.Round(normalized * 255);
@@ -183,13 +200,17 @@ internal sealed class ExtensionBus : IDisposable
 
 // Absolute steering has no IMU and never enters gyro calibration. The declared
 // physical range is independent of game profiles. Every start still needs manual arm.
-internal sealed class AbsoluteSource : IMotionSource
+internal sealed class AbsoluteSource(XInputPad stick = null) : IMotionSource
 {
     private long at, sent;
     internal double Degrees { get; private set; }
     internal void Offer(long when, double degrees) { at = when; Degrees = degrees; }
-    public string Name => "外设绝对转角";
-    public void Open(CancellationToken token) => token.ThrowIfCancellationRequested();
+    public string Name => stick == null ? "外设绝对转角" : "手柄左摇杆";
+    public void Open(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        stick?.Open();
+    }
     public void Heartbeat(long now) { }
     public void Check() { }
     public bool Drain(Action<Frame> consume)

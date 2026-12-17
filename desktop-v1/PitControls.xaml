@@ -56,6 +56,71 @@
           </Grid>
         </ControlTemplate>
 
+    <ControlTemplate x:Key="MatrixPickerItem" TargetType="ComboBoxItem">
+        <Border x:Name="Row" Background="Transparent" Padding="12,8" CornerRadius="3">
+            <DockPanel>
+                <Path x:Name="Selected" DockPanel.Dock="Right" Width="14" Height="10" Margin="10,0,0,0"
+                      Stretch="Uniform" StrokeThickness="2" Stroke="{DynamicResource PitAccent}"
+                      Data="M1 5 L5 9 L13 1" Visibility="Hidden"/>
+                <ContentPresenter VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Selected" Property="Visibility" Value="Visible"/>
+                <Setter Property="Foreground" Value="{DynamicResource PitAccent}"/>
+            </Trigger>
+            <Trigger Property="IsHighlighted" Value="True">
+                <Setter TargetName="Row" Property="Background" Value="{DynamicResource MatrixHover}"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <ControlTemplate x:Key="MatrixPicker" TargetType="ComboBox">
+        <Grid SnapsToDevicePixels="True">
+            <Border x:Name="Field" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                    Background="{TemplateBinding Background}" CornerRadius="4"/>
+            <ContentPresenter Margin="14,0,42,0" VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}"/>
+            <TextBlock x:Name="Hint" Text="{TemplateBinding Tag}" Visibility="Collapsed" VerticalAlignment="Center"
+                       Foreground="{DynamicResource MatrixMuted}" Margin="14,0,40,0" TextTrimming="CharacterEllipsis"/>
+            <Path x:Name="Arrow" Data="M0 0 L5 5 L10 0" Stroke="{DynamicResource MatrixMuted}"
+                  StrokeThickness="1.7" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,16,0"/>
+            <ToggleButton Focusable="False" ClickMode="Press"
+                          IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
+                <ToggleButton.Template>
+                    <ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate>
+                </ToggleButton.Template>
+            </ToggleButton>
+            <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True"
+                   Placement="Bottom" Focusable="False" VerticalOffset="3">
+                <Border Width="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}"
+                        MaxHeight="{TemplateBinding MaxDropDownHeight}" CornerRadius="4" Padding="4"
+                        Background="{DynamicResource MatrixPopup}" BorderThickness="1" BorderBrush="{DynamicResource MatrixEdge}">
+                    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                    </ScrollViewer>
+                </Border>
+            </Popup>
+        </Grid>
+        <ControlTemplate.Triggers>
+            <Trigger Property="SelectedIndex" Value="-1">
+                <Setter TargetName="Hint" Property="Visibility" Value="Visible"/>
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource MatrixMuted}"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource PitAccent}"/>
+            </Trigger>
+            <Trigger Property="IsDropDownOpen" Value="True">
+                <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource PitAccent}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Arrow" Property="Visibility" Value="Collapsed"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
     <ControlTemplate x:Key="ButtonFrame" TargetType="Button">
           <Grid>
             <Border Name="Shape" CornerRadius="4" SnapsToDevicePixels="True" Background="{TemplateBinding Background}"

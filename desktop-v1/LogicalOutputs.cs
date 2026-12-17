@@ -21,10 +21,12 @@ internal sealed record LogicalOutput(string Id, string Label, string Origin, boo
     {
         var result = new List<LogicalOutput>(17);
         string External(Role role, int number) => map.Hardware.Routes.FirstOrDefault(r => r.Role == role && r.Output == number) is { } b ?
-            (b.Device == Binding.XInput ? "手柄" : b.Device) + " / " + b.Input + (b.Reverse ? " · 反向" : "") : null;
+            (b.Device == Binding.XInput ? "手柄" : b.Device) + " / " +
+            (b.Device == MatrixHub.Identity.Id && MatrixHub.Registered(map) ? MatrixHub.AxisName(b.Input) : b.Input) +
+            (b.Reverse ? " · 反向" : "") : null;
         result.Add(new("X", "X", map.Steering switch
         {
-            Source.G7 => "手柄体感", Source.Phone => "手机体感", _ => External(Role.Steering, 0)
+            Source.G7 => "G7 Pro 体感", Source.Pad => "手柄左摇杆", Source.Phone => "手机体感", _ => External(Role.Steering, 0)
         }));
         result.Add(new("Y", "Y", map.Pedals == Source.Pad ? "手柄 RT" : External(Role.Pedals, 1)));
         result.Add(new("Z", "Z", map.Pedals == Source.Pad ? "手柄 LT" : External(Role.Pedals, 2)));

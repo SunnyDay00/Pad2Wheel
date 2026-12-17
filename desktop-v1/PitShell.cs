@@ -168,6 +168,48 @@ internal sealed partial class MainWindow
         identity.Width = PitMetrics.BrandWidth(width);
         foreach (var item in navItems.Values) { item.tab.Width = width < 1110 ? 124 : 146; item.tab.FontSize = width < 1110 ? 15 : 17; }
     }
+    private Button CaptionButton(string key, string text, string geometry, Action click, bool theme = false)
+    {
+        var button = Action(text, click, chrome: true, tip: text);
+        Identify(button, key);
+        button.Content = CaptionIcon(geometry, theme ? 19 : 14);
+        button.Width = theme ? 43 : 50;
+        button.Height = theme ? 40 : 50;
+        button.Margin = theme ? new Thickness(2, 0, 13, 0) : new Thickness(0);
+        var palette = colors;
+        button.Foreground = palette.Ink;
+        button.BorderBrush = theme ? palette.Edge : Brushes.Transparent;
+        button.Background = theme ? palette.Recess : Brushes.Transparent;
+        button.MouseEnter += (_, _) => { button.Background = key == "close" ? Colorset.Brush("#C42B35") : palette.Edge; button.Foreground = key == "close" ? Brushes.White : palette.Ink; };
+        button.MouseLeave += (_, _) => { button.Background = theme ? palette.Recess : Brushes.Transparent; button.Foreground = palette.Ink; };
+        WindowChrome.SetIsHitTestVisibleInChrome(button, true);
+        return button;
+    }
+
+    private Button MinimizeButton(Window window) =>
+        CaptionButton("minimize", "最小化", "M2 10H16", () => window.WindowState = WindowState.Minimized);
+
+    private Button CloseButton(Window window) =>
+        CaptionButton("close", window == this ? "安全退出" : "关闭", "M2 2L16 16 M2 16L16 2", window.Close);
+
+    private void DialogHeader(Window host, Canvas body, double scale)
+    {
+        const double height = 52;
+        WindowChrome.SetWindowChrome(host, new WindowChrome
+        {
+            CaptionHeight = height * scale, ResizeBorderThickness = new Thickness(0),
+            GlassFrameThickness = new Thickness(1), UseAeroCaptionButtons = false, CornerRadius = new CornerRadius(0)
+        });
+        Add(body, new Border { Background = colors.Recess, BorderBrush = colors.Edge,
+            BorderThickness = new Thickness(0, 0, 0, 1) }, 0, 0, body.Width, height);
+        Add(body, new Image { Source = host.Icon }, 18, 13, 26, 26);
+        var title = Text(host.Title, 19, strong: true);
+        title.TextWrapping = TextWrapping.NoWrap;
+        Add(body, title, 55, 12, body.Width - 165, 30);
+        Add(body, MinimizeButton(host), body.Width - 100, 0, 50, 50);
+        Add(body, CloseButton(host), body.Width - 50, 0, 50, 50);
+    }
+
     private Border Header()
     {
         navItems.Clear();
@@ -180,29 +222,12 @@ internal sealed partial class MainWindow
         outputState.TextWrapping = TextWrapping.NoWrap;
         outputState.Width = 160;
         controls.Children.Add(outputState);
-        Button Caption(string key, string text, string geometry, Action click, bool theme = false)
-        {
-            var button = Action(text, click, chrome: true, tip: text);
-            Identify(button, key);
-            button.Content = CaptionIcon(geometry, theme ? 19 : 14);
-            button.ContentTemplate = null;
-            button.Width = theme ? 43 : 50;
-            button.Height = theme ? 40 : 50;
-            button.Margin = theme ? new Thickness(2, 0, 13, 0) : new Thickness(0);
-            button.Foreground = colors.Ink;
-            button.BorderBrush = theme ? colors.Edge : Brushes.Transparent;
-            button.Background = theme ? colors.Recess : Brushes.Transparent;
-            button.MouseEnter += (_, _) => { button.Background = key == "close" ? Colorset.Brush("#C42B35") : colors.Edge; button.Foreground = key == "close" ? Brushes.White : colors.Ink; };
-            button.MouseLeave += (_, _) => { button.Background = theme ? colors.Recess : Brushes.Transparent; button.Foreground = colors.Ink; };
-            WindowChrome.SetIsHitTestVisibleInChrome(button, true);
-            controls.Children.Add(button);
-            return button;
-        }
-        Caption("theme", "外观  /  " + colors.Palette.Label,
-            "M7 3C8 7 14 7 15 3L21 6L19 11L16.5 10V20H5.5V10L3 11L1 6Z", ChooseAppearance, true);
-        Caption("minimize", "最小化", "M2 10H16", () => WindowState = WindowState.Minimized);
-        maximize = Caption("maximize", "最大化", "M2 2H16V16H2Z", ToggleSize);
-        Caption("close", "安全退出", "M2 2L16 16 M2 16L16 2", Close);
+        controls.Children.Add(CaptionButton("theme", "外观  /  " + colors.Palette.Label,
+            "M7 3C8 7 14 7 15 3L21 6L19 11L16.5 10V20H5.5V10L3 11L1 6Z", ChooseAppearance, true));
+        controls.Children.Add(MinimizeButton(this));
+        maximize = CaptionButton("maximize", "最大化", "M2 2H16V16H2Z", ToggleSize);
+        controls.Children.Add(maximize);
+        controls.Children.Add(CloseButton(this));
 
         var branding = identity = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(23, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
         branding.Children.Add(new PathIcon(colors.Accent, "M0 15L9 2H16L7 15Z M10 15L19 2H26L17 15Z M20 15L29 2H36L27 15Z")

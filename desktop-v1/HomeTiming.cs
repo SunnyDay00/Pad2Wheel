@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using G7Pro.Extensions;
 
 namespace G7Pro;
 
@@ -42,6 +43,20 @@ internal sealed partial class MainWindow
     {
         bool preview = s.Preview.HasValue;
         double degrees = s.DisplayAngle;
+        if (!s.Running && !showSample && MatrixHub.Selected(Map) is { } binding)
+        {
+            var g = MatrixHub.Sensor;
+            lock (g)
+            {
+                if (matrix.State.Ready)
+                {
+                    double physical = binding.Input == MatrixHub.Mixed ? g.Mixed(MatrixHub.Mount(Map)) :
+                        g.Preview(MatrixHub.PreviewIndex(binding.Input), false);
+                    degrees = binding.MatrixDegrees(physical / 90);
+                    preview = true;
+                }
+            }
+        }
         bool visible = preview || s.Stage == 4 && (s.Fresh || s.MotionReady);
         bool unavailable = s.Running && !visible;
         bool movingDisplay = SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast && !detailsOpen && !pairingOpen &&
@@ -52,7 +67,8 @@ internal sealed partial class MainWindow
         if (!unavailable && gauge.Angle != degrees) gauge.Angle = degrees;
         double opacity = unavailable ? 0.35 : 1;
         if (gauge.Opacity != opacity) gauge.Opacity = opacity;
-        Set(angleCaption, unavailable ? "角度不可用 · 不输出" : preview ? "输入预览  /  尚未回中" : visible && !s.Live ? "输入预览  /  未输出" : "当前角度");
+        Set(angleCaption, unavailable ? "角度不可用 · 不输出" : preview && !s.Running ? "实时转角  /  未输出" :
+            preview ? "输入预览  /  尚未回中" : visible && !s.Live ? "输入预览  /  未输出" : "当前角度");
         Set(angle, visible ? degrees.ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture) + "°" : "—");
     }
 

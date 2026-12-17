@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,6 +10,7 @@ using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shell;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -66,7 +68,11 @@ internal sealed partial class MainWindow : Window
         ResizeMode = ResizeMode.CanResize;
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 58, ResizeBorderThickness = new Thickness(5), GlassFrameThickness = new Thickness(1), UseAeroCaptionButtons = false, CornerRadius = new CornerRadius(0) });
         FontFamily = new FontFamily("Microsoft YaHei UI");
-        Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/G7Pro.ico"));
+        ShowInTaskbar = true;
+        // Keep the ICO decoder attached so WPF can select both native icon sizes at the current DPI.
+        var icons = new IconBitmapDecoder(new Uri("pack://application:,,,/Pad2Wheel;component/Assets/G7Pro.ico"),
+            BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        Icon = icons.Frames.MaxBy(frame => frame.PixelWidth);
         StateChanged += (_,_)=>SyncChrome();
         SourceInitialized += (_,_)=>ApplyFrame(this,colors.Light);
         PreviewKeyDown += PitKeyDown;
@@ -92,6 +98,7 @@ internal sealed partial class MainWindow : Window
         DpiChanged += (_, _) => Dispatcher.InvokeAsync(FitWorkingArea, DispatcherPriority.Loaded);
         Closed += (_, _) =>
         {
+            outputWindow?.Close();
             matrix.Dispose();
             timer.Stop();
             SubscribeRendering(false);
@@ -190,6 +197,7 @@ internal sealed partial class MainWindow : Window
 
     private void Navigate(string target)
     {
+        if (target == "devices" && page != target) nextPadScan = nextBoardScan = 0;
         if (page=="devices" && page!=target)
         {
             if(draft?.CanUndo != true && draft?.CanRedo != true) draft=null;
@@ -568,7 +576,8 @@ internal sealed partial class MainWindow : Window
     {
         if (isolationBusy) { Banner("正在切换防抢输入，请稍候。"); return; }
         if (changingHost || clearing) return;
-        if (!Map.CanStart) { Navigate("devices"); Banner("请先指定转向来源。"); return; }
+        if (!Map.CanStart) { ScanDevices(Role.Steering); return; }
+        if (Map.Steering == Source.Pad) { engine.Start(true, Map.Bind(null)); return; }
         if (phoneSteering)
         {
             if (phoneHost?.Connected != true)
@@ -582,12 +591,8 @@ internal sealed partial class MainWindow : Window
         }
         if (Map.Steering == Source.External)
         {
-            if(Map.Hardware.Used.Any(p=>p.Type=="matrix"))
-            {
-                var gyro=G7Pro.Extensions.MatrixHub.Sensor;
-                lock(gyro) if(!gyro.Fresh(Environment.TickCount64)||!gyro.Ready)
-                { Banner("先点 ESP32 · 蓝牙与刷写，连接开发板并静止校准。"); return; }
-            }
+            if (Map.Hardware.Used.Any(p => p.Type == "matrix") && !matrix.State.Ready)
+            { OpenMatrix(); return; }
             engine.Start(true,Map.Bind(null)); return;
         }
         if (!ServiceAccess.Admin)
@@ -708,19 +713,32 @@ internal sealed partial class MainWindow : Window
     {
         var s = Snapshot;
         if (s is null) return;
+        RefreshDeviceDiscovery(s);
         RefreshDevices(s);
         RefreshPairing();
         if (page == "home")
         {
-            homeStart.Content = s.Running ? "安全停止" : !Map.CanStart ? "分配转向" :
-                phoneSteering ? phoneHost?.Connected == true ? "启动手机转向" : "扫码连接手机" : Map.Steering == Source.External ? "启动外设转向" : "连接并启动手柄";
+            homeStart.Content = s.Running ? "安全停止" : !Map.CanStart ? "扫描并添加设备" :
+                phoneSteering ? phoneHost?.Connected == true ? "启动手机转向" : "扫码连接手机" :
+                G7Pro.Extensions.MatrixHub.Steering(Map) ? matrix.State switch
+                {
+                    (false, _) => "连接开发板",
+                    (_, false) => "检查开发板",
+                    _ => "启动开发板转向"
+                } : Map.Steering == Source.External ? "启动外设转向" : Map.Steering == Source.Pad ? "启动摇杆转向" : "启动 G7 Pro 体感";
             homeStart.IsEnabled = !changingHost && !clearing;
-            homeCenter.IsEnabled = s.Fresh && s.Stage >= 3;
+            bool board = G7Pro.Extensions.MatrixHub.Steering(Map);
+            homeCenter.Content = board ? "当前位置归零" : "一键回中";
+            homeCenter.IsEnabled = board || s.Fresh && s.Stage >= 3;
         }
         var (wheelState, wheelColor) = WheelStatus(s);
         Set(outputState, "● " + wheelState, wheelColor);
-        if (page=="home") Set(serviceNote, s.Running ? s.Fresh ? "● 体感服务运行中" : "● 等待数据" : "● 服务已停止", s.Fresh ? colors.Good : colors.Muted);
-        if (page=="home") RefreshPit(s, wheelState, wheelColor);
+        if (page=="home")
+        {
+            var summary=DeviceSummary(s);
+            Set(serviceNote, "● " + summary.Label, StateBrush(summary.Tone));
+            RefreshPit(s, wheelState, wheelColor);
+        }
         if (matchLabel is not null && page != "home" && page != "settings")
             Set(matchLabel, s.Game == page ? "● 已命中前台" : Find(page).Allowed ? "已列入名单" : "未加入",
                 s.Game == page ? colors.Good : colors.Muted);
@@ -748,11 +766,13 @@ internal sealed partial class MainWindow : Window
         PedalValue(brakeBar, showPedals ? s.Brake : (byte)0);
         PedalValue(throttleBar, showPedals ? s.Throttle : (byte)0);
         string note = s.Message;
-        if (s.Running && s.Ambiguous) note = "多个手柄或插槽已变更，已暂停。请只保留一只 XInput 手柄并重新启动。";
-        else if (s.Running && s.ExternalIssue != null) note = s.ExternalIssue + "。请点外设连接与校准重连，恢复后手动回中。";
+        if (s.Running && s.Ambiguous) note = "自动模式无法确定手柄，已暂停。请停止后在「添加设备」选择要使用的手柄。";
+        else if (s.Running && s.ExternalIssue != null) note = s.ExternalIssue + "。请扫描设备，恢复后点击归零。";
         else if (Map.UsesPad && s.Running && s.MotionReady && !s.PadReady && !s.Fresh)
             note = "缺少已分配的 XInput 手柄，已暂停。请检查手柄或在设备页关闭不需要的通道。";
-        else if (!s.Running && !Map.CanStart) note = "请先到「设备与通道」分配转向。";
+        else if (!s.Running && !Map.CanStart) note = "先点「添加设备」扫描已连接的手柄，或选择手机、体感和其他外设。";
+        else if (s.Running && s.Fresh && s.Recenter && Map.Steering == Source.Pad)
+            note = "松开左摇杆、扳机和按键，点「一键回中」。";
         else if (phoneSteering && !s.Running && s.Message is "体感服务未启动。" or "体感服务已停止。")
             note = phoneHost?.Connected == true ? "手机已连接。请启动，再将手机摆正停稳并回中。" : "先扫码连接手机，再启动、摆正、回中。";
         if (s.Running && s.Fresh && s.Stage == 4 && !s.Live && !s.ResumePending && s.Game.Length == 0)
@@ -762,6 +782,15 @@ internal sealed partial class MainWindow : Window
             note = (s.Preview.HasValue ? "" : "基准已失效。") +
                 (Map.UsesPad ? "摆正手机、静止半秒，松开按键和扳机。" : "摆正手机、静止半秒，松开已分配的输入。");
         if (s.Live && s.ExternalIssue==null && !s.Ambiguous) note = "vJoy 设备 1 正在输出 · " + (store.Games.FirstOrDefault(g=>g.Id==s.Game)?.Name ?? s.Game);
+        if (s.Fresh && !s.Ambiguous && s.ExternalIssue == null && s.CenterNotice != null) note = s.CenterNotice;
+        if (!s.Running && G7Pro.Extensions.MatrixHub.Steering(Map) && !verifying &&
+            s.Message is "体感服务未启动。" or "体感服务已停止。")
+            note = matrix.State.Ready ? "开发板已在线，可预览转角。点击「当前位置归零」即可设置中位。" :
+                matrix.InputStatus + "。点击「扫描设备」检查并恢复连接。";
+        if (!s.Running && Map.UsesPad && Map.SelectedPad is { } saved && livePads.Any(saved.Matches) &&
+            s.Message.Contains(saved.Label) && (s.Message.Contains("未找到") || s.Message.Contains("已断开")))
+            note = "手柄已恢复连接，点击启动继续。";
+        if (Environment.TickCount64 < zeroNoticeUntil) note = zeroNotice;
         Set(liveNote, note, s.ResumePending || s.Recenter && !s.Fresh ? colors.Warm : colors.Muted);
         liveNote.ToolTip = note;
         long now = Stopwatch.GetTimestamp();
@@ -819,9 +848,11 @@ internal sealed partial class MainWindow : Window
     {
         if (msg == 0x0024)
             handled = SetMaximizedBounds(handle, lParam);
+        else if (msg == 0x0219 && wParam == 7)
+            nextPadScan = nextBoardScan = Environment.TickCount64 + 650;
         else if (msg == 0x0312 && wParam.ToInt32() == HotkeyId)
         {
-            engine.Request("center");
+            ManualCenter();
             handled = true;
         }
         return IntPtr.Zero;
@@ -830,12 +861,12 @@ internal sealed partial class MainWindow : Window
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 
-    private Window Dialog(string title, int width, int height)
+    private Window Dialog(string title, int width, int height, [CallerMemberName] string purpose = "")
     {
         var host = new Window
         {
             Width = width, Height = height, Title = title, Owner = verifying ? null : this, FontFamily = FontFamily,
-            ResizeMode = ResizeMode.NoResize, SizeToContent = SizeToContent.Manual, ShowInTaskbar = false,
+            ResizeMode = ResizeMode.CanMinimize, SizeToContent = SizeToContent.Manual, ShowInTaskbar = true, Icon = Icon,
             WindowStyle = WindowStyle.None, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = colors.Canvas, Foreground = colors.Ink
         };
@@ -857,11 +888,13 @@ internal sealed partial class MainWindow : Window
             body.LayoutTransform = new ScaleTransform(scale, scale);
         }
         AttachStyles(host, colors);
-        host.SourceInitialized += (_,_)=>ApplyFrame(host,colors.Light);
+        host.SourceInitialized += (_, _) =>
+        {
+            ApplyFrame(host, colors.Light);
+            DialogTaskbar.Separate(host, purpose);
+        };
         host.Content = body;
-        Add(body, Text(title, 21, strong: true), 23, 16, width - 70, 35);
-        Add(body, Action("×", host.Close, chrome: true, tip: "关闭"), width - 50, 13, 33, 30);
-        Add(body, new Border { Background = colors.Edge }, 0, 51, width, 1);
+        DialogHeader(host, body, scale);
         host.PreviewKeyDown += (_, args) => { if (args.Key == Key.Escape) host.Close(); };
         return host;
     }

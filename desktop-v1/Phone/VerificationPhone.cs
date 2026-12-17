@@ -245,7 +245,10 @@ internal static partial class Verification
         try
         {
             var store = new Profiles(folder);
-            Require(store.Devices == DeviceMap.Default && store.Devices.Bind(null) == ChannelSetup.Default, "旧版自动迁移");
+            Require(store.Devices == DeviceMap.Empty && !store.Devices.CanStart, "未配置时不预设 G7 Pro");
+            store.SaveDevices(DeviceMap.Default);
+            store = new Profiles(folder);
+            Require(store.Devices == DeviceMap.Default && store.Devices.Bind(null) == ChannelSetup.Default, "旧版 G7 Pro 配置");
             var phone = new PhoneInput();
             var map = store.Devices.Add(Source.Phone).Assign(Role.Steering, Source.Phone);
             store.SaveDevices(map);

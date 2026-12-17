@@ -22,8 +22,8 @@ namespace G7Probe
                 if (attempt < 7) Thread.Sleep(150);
             }
             throw new UserIssue(found == -2
-                ? "有多个 Xbox 手柄。只保留 G7 Pro 后再测。"
-                : "Xbox 接口还没有找到手柄。");
+                ? "检测到多个手柄，请指定要使用的手柄或只连接一只。"
+                : "XInput 尚未找到手柄，请检查连接。");
         }
 
         internal bool Read(out Pad pad)
@@ -63,6 +63,7 @@ namespace G7Probe
         private static extern uint XInputGetState(uint index, out State state);
 
         internal byte Throttle, Brake;
+        internal short LeftX;
         internal uint Buttons;
         private static readonly ushort[] Mapping = {
             0x1000, 0x2000, 0x4000, 0x8000, 0x0100, 0x0200, 0x0010, 0x0020,
@@ -90,7 +91,9 @@ namespace G7Probe
             uint code = XInputGetState(slot, out state);
             if (code == 1167) return null;
             if (code != 0) throw new UserIssue("Windows 手柄读取错误，代码 " + code + "。");
-            return From(state.Right, state.Left, state.Keys);
+            Pad pad = From(state.Right, state.Left, state.Keys);
+            pad.LeftX = state.LX;
+            return pad;
         }
 
         internal static Pad From(byte rt, byte lt, ushort flags)

@@ -27,7 +27,8 @@ internal sealed record GameProfile(string Id, string Name, string Process, bool 
 }
 
 internal sealed record Preferences(bool Light = false, bool Freeze = true, bool AutoSwitch = true,
-    string Hotkey = "C", string Selected = "fh4", bool GripFeedback = true, string Livery = PitPalette.Red);
+    string Hotkey = "C", string Selected = "fh4", bool GripFeedback = true, string Livery = PitPalette.Red,
+    string MatrixSerialPort = null, string MatrixBleKey = null);
 
 internal sealed class Profiles
 {
@@ -40,7 +41,7 @@ internal sealed class Profiles
     internal string Root => root;
     internal IReadOnlyList<GameProfile> Games => games;
     internal Preferences Settings { get; private set; }
-    internal DeviceMap Devices { get; private set; } = DeviceMap.Default;
+    internal DeviceMap Devices { get; private set; } = DeviceMap.Empty;
     internal bool InvalidDevices { get; private set; }
     internal void SaveDevices(DeviceMap value)
     {
@@ -79,11 +80,11 @@ internal sealed class Profiles
         try
         {
             string file = Path.Combine(root, "devices.json");
-            var devices = JsonSerializer.Deserialize<DeviceMap>(Read(file));
+            var devices = Extensions.MatrixHub.Upgrade(JsonSerializer.Deserialize<DeviceMap>(Read(file)));
             if (devices is not { Valid: true }) throw new JsonException();
-            Devices = devices;
+            Devices = devices.RestorePhone();
         }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { /* legacy */ }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { /* No saved sources yet. */ }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
         {
             InvalidDevices = true;
@@ -202,6 +203,8 @@ internal sealed class Profiles
 
 internal sealed record Routing(GameProfile[] Games, bool Auto, string Selected, bool GripFeedback = true)
 {
+    internal double StickScale(GameProfile active) =>
+        (active ?? Array.Find(Games, game => game.Id == Selected))?.Range / XInputPad.StickRange ?? 1;
     internal bool WantsGrip(GameProfile game) => game is { Allowed: true } && (game.GripFeedback ?? GripFeedback);
     internal GameProfile Match(string name, Func<string> executable = null)
     {

@@ -46,6 +46,16 @@ namespace G7Pro
 
         static async Task Main(string[] args)
         {
+            if (args is ["--gamepads"])
+            {
+                List<string> checks = [];
+                TestGamepads();
+                TestDraft();
+                TestDeviceMap(checks);
+                TestChannels(checks);
+                foreach (string check in checks) Console.WriteLine(check);
+                return;
+            }
             if (args is ["--matrix",var folderPath]) { await TestMatrix(folderPath); return; }
             if (args is ["--browser-fixture"]) { await BrowserFixture(); return; }
             if (args is ["--shipping", var dll, var example]) { await ShippingProbe(Path.GetFullPath(dll),Path.GetFullPath(example)); return; }
@@ -53,6 +63,7 @@ namespace G7Pro
             TestPorts();
             List<string> proof = [];
             TestDraft();
+            TestGamepads();
             TestPit();
             TestPalette();
             TestChanges();

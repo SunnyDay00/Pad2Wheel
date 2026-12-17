@@ -84,6 +84,7 @@ internal sealed partial class MainWindow
     private void Home()
     {
         PitTitle("01", "驾驶前检查", "");
+        AddScanAction(983, 160);
         serviceNote = Text("", 16, colors.Muted);
         Add(canvas, serviceNote, 1173, 43, 148, 28);
         homeStart = PitAction(canvas, "启动", StartOrStop, 1335, 32, 223, 47, true);
@@ -138,11 +139,14 @@ internal sealed partial class MainWindow
             if (braking) { brake = amount; brakeBar = leds; } else { throttle = amount; throttleBar = leds; }
         }
         if (Map.UsesPhone) phoneLink = PitAction(inputs, "手机连接", OpenPhonePanel, 26, 548, 191);
-        else PitAction(inputs, "＋ 添加设备", () => Navigate("devices"), 26, 548, 191);
-        if (Map.Hardware.Ports.Length > 0) PitAction(inputs, "外设连接与校准", ProbePorts, 229, 548, 198);
+        else PitAction(inputs, "＋ 添加设备", AddDevice, 26, 548, 191);
+        if (Map.Hardware.Ports.Any(p=>p.Type!="matrix" && !IsMatrixPort(p)))
+            PitAction(inputs, "外设连接与校准", ProbePorts, 229, 548, 198);
         if (Map.Steering == Source.G7)
             PitAction(inputs, "60° 手持快速校准", Calibrate, 229, Map.Hardware.Ports.Length > 0 ? 606 : 548, 198);
-        PitAction(inputs, "ESP32 · 蓝牙与刷写", OpenMatrix, 26, 606, 191);
+        if (G7Pro.Extensions.MatrixHub.Steering(Map))
+            Identify(PitAction(inputs, "斜装 · 学习转轴", LearnMount, 229, 606, 198), "learn-mount");
+        PitAction(inputs, "开发板 · 串口与蓝牙", () => OpenMatrix(), 26, 606, 191);
 
         StretchPanel(inputs);
         Lower(inputs, 420);
@@ -185,7 +189,8 @@ internal sealed partial class MainWindow
         liveNote = Text("", 14, colors.Muted);
         Add(stage, liveNote, 106, 585, 532, 42);
         Add(stage, Text($"Ctrl + Alt + {store.Settings.Hotkey}", 14, colors.Muted, true), 657, 577, 128, 27);
-        homeCenter = PitAction(stage, "一键回中", () => engine.Request("center"), 797, 565, 139, 46, true);
+        homeCenter = PitAction(stage, "一键回中", () => ManualCenter(), 797, 565, 139, 46, true);
+        Identify(homeCenter, "home-center");
         Add(stage, limitsInfo, 30, 647, 582, 29);
         var diagnose = PitAction(stage, "波形与链路诊断  ›", () => { detailsOpen = true; Rebuild(); }, 831, 636, 187, 40);
         diagnose.Background = diagnose.BorderBrush = Brushes.Transparent;
@@ -236,8 +241,8 @@ internal sealed partial class MainWindow
         homeCenter.Background = prompt ? colors.Solid : colors.Panel;
         homeCenter.Foreground = prompt ? colors.SelectedInk : colors.Ink;
         Set(pitState, status + (s.Live ? "" : "   ·   未输出"), color);
-        Set(sessionCaption, s.Game.Length > 0 ? "前台游戏  /  " + (store.Games.FirstOrDefault(g => g.Id == s.Game)?.Name ?? s.Game)
-            : "当前没有白名单游戏在前台");
+        Set(sessionCaption, ScanCaption(s.Game.Length > 0 ? "前台游戏  /  " + (store.Games.FirstOrDefault(g => g.Id == s.Game)?.Name ?? s.Game)
+            : "当前没有白名单游戏在前台"));
         if (homeStart.Tag is not bool running || running != s.Running)
         {
             homeStart.Tag = s.Running;
@@ -246,7 +251,7 @@ internal sealed partial class MainWindow
         }
         foreach (var (role, label) in pitLabels)
         {
-            var state = RoutingDraft.State(Map, role, s, showSample && s.MotionReady || phoneHost?.Connected == true, phoneHost?.HasPaired == true);
+            var state = RoleConnection(Map, role, s);
             Set(label, state.Label, StateBrush(state.Tone));
         }
     }

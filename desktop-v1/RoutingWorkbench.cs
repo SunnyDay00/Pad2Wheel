@@ -59,6 +59,71 @@ internal sealed partial class MainWindow
     private string pendingFocus;
     private TextBlock draftNote;
     private readonly Role[] driveRoles = [Role.Steering, Role.Pedals, Role.Buttons, Role.Auxiliary, Role.Dashboard];
+    private GamepadDevice[] livePads = [];
+    private HashSet<Port> livePorts = [];
+    private bool g7Receiver, readingPads, portsChanged;
+    private long nextPadScan, nextBoardScan;
+    private (Source Online, bool Board, bool Ready, string BoardLabel) shownSources;
+    private Pin[] visiblePins = [];
+    private bool HasBoard => visiblePins.Any(p => p.IsMatrix);
+    private string BoardStatus => shownSources.BoardLabel;
+
+    private bool PinOnline(Pin pin)
+    {
+        if (pin.IsMatrix) return shownSources.Board || matrix.Ble.WindowsLinked;
+        if (pin.Controller != null) return livePads.Any(pin.Controller.Matches);
+        if (pin.Kind != Source.External) return shownSources.Online.HasFlag(pin.Kind);
+        if (pin.Device == Link.XInput) return shownSources.Online.HasFlag(Source.Pad);
+        return verifying || livePorts.Any(p => p.Identity?.Id == pin.Device);
+    }
+
+    private string PinStatus(Pin pin) => pin.IsMatrix ? BoardStatus : PinOnline(pin) ? "在线" : "离线";
+
+    private (Source Online, bool Board, bool Ready, string BoardLabel) CurrentSources()
+    {
+        // The standalone layout fixtures supply their own synthetic inventory.
+        if (verifying) return (Work.Devices, MatrixHub.Registered(Work), MatrixHub.Registered(Work), "在线");
+        var board = matrix.State;
+        var online = GamepadDevice.OnlineSources(Work, livePads, g7Receiver, phoneHost?.Connected == true);
+        return (online, board.Connected, board.Ready, matrix.InputStatus);
+    }
+
+    private async Task RefreshControllers(bool detailed)
+    {
+        readingPads = true;
+        try
+        {
+            var registered = Map.Hardware.Ports.Union(Work.Hardware.Ports).ToArray();
+            var detected = await Task.Run(async () =>
+            {
+                var (pads, hid) = detailed ? await GamepadDiscovery.ScanAsync() :
+                    (GamepadDevice.Scan(GamepadDevice.Detect), liveHid);
+                bool receiver = pads.Any(p => p.Vendor == 0x045e && p.Product == 0x02ff) && WindowsPorts.G7ReceiverPresent();
+                return (pads, receiver, ports: WindowsPorts.Present(registered), hid);
+            });
+            portsChanged |= !livePorts.SetEquals(detected.ports) || livePads.Length != detected.pads.Length ||
+                detected.pads.Any(p => !livePads.Any(p.Matches));
+            if (!detailed)
+                for (int i = 0; i < detected.pads.Length; i++)
+                    detected.pads[i] = livePads.FirstOrDefault(detected.pads[i].Matches) ?? detected.pads[i];
+            else portsChanged |= !livePads.SequenceEqual(detected.pads);
+            (livePads, g7Receiver, livePorts, liveHid) = detected;
+            scanned = true;
+            scanFailed = false;
+        }
+        catch (Exception error)
+        {
+            scanFailed = true;
+            Diagnostics.Write("Cannot refresh controller availability", error);
+        }
+        finally
+        {
+            nextPadScan = Environment.TickCount64 + 1200;
+            readingPads = false;
+        }
+    }
+
+    private bool Offline(Role role) => RoleConnection(Work, role, Snapshot).Label == "离线";
 
     private void Stage(DeviceMap next)
     {
@@ -90,11 +155,17 @@ internal sealed partial class MainWindow
         Add(body, Text("仅更新本软件的设备分配。不会修改驱动、游戏文件或自动连接设备。", 16), 24, 73, 710, 45);
         var items = new StackPanel();
         foreach (var source in DeviceMap.Supported.Where(d => pending.Original.Has(d) != pending.Value.Has(d)))
-            items.Children.Add(Text((pending.Value.Has(source) ? "添加  " : "移除  ") + DeviceName(source), 16));
+        {
+            var map = pending.Value.Has(source) ? pending.Value : pending.Original;
+            if (source != Source.Pad || map.SelectedPad == null)
+                items.Children.Add(Text((pending.Value.Has(source) ? "添加  " : "移除  ") + DeviceName(source, map), 16));
+        }
         foreach (var port in pending.Value.Hardware.Ports.Except(pending.Original.Hardware.Ports))
-            items.Children.Add(Text("登记  " + PortName(port) + "，保存后请到底座确认身份。", 16));
+            items.Children.Add(Text(port.Mount != null ? "保存 MatrixGyro 转轴方向" :
+                "登记  " + PortName(port) + (port.Type == "matrix" ? "" : "，保存后请到底座确认身份。"), 16));
         foreach (var port in pending.Original.Hardware.Ports.Except(pending.Value.Hardware.Ports))
-            items.Children.Add(Text("移除  " + PortName(port), 16));
+            if (port.Type != "matrix" || !MatrixHub.Registered(pending.Value))
+                items.Children.Add(Text("移除  " + PortName(port), 16));
         foreach (var change in RoutingDraft.Changes(pending.Original, pending.Value))
         {
             var t = Text(change, 15);
@@ -121,10 +192,16 @@ internal sealed partial class MainWindow
     {
         if (draft != null && !draft.Dirty && !ReferenceEquals(draft.Original, Map)) draft = null;
         draft ??= new RoutingDraft(Map) { Diagram = inDiagram };
+        shownSources = CurrentSources();
+        visiblePins = RoutingDraft.Pins(Work, shownSources.Online, shownSources.Board || matrix.Found, livePads).ToArray();
+        portsChanged = false;
+        if (wire != null && !visiblePins.Contains(wire)) wire = null;
+        if (editingSource != null && !visiblePins.Contains(editingSource)) editingSource = null;
         roleStatus.Clear();
         historyCue = null;
-        PitTitle("02", "设备与通道", "在这里分配来源，连接和校准在底座。");
-        sessionCaption.Width = 489;
+        PitTitle("02", "设备与通道", "在线和已添加的设备都可分配，离线也能保存。");
+        sessionCaption.Width = 372;
+        AddScanAction(602, 137);
         PitAction(canvas, "常用预设  ▾", Presets, 757, 34, 136, 41);
         var toggle = PitAction(canvas, "", SwitchView, 914, 34, 198, 41);
         Identify(toggle, draft.Diagram ? "roles" : "graph");
@@ -136,8 +213,8 @@ internal sealed partial class MainWindow
         toggle.Content = mode;
         Add(mode, Text("连线编辑", 15, draft.Diagram ? colors.Ink : colors.Muted, strong: true), 18, 6, 94, 24);
         Add(mode, SwitchTrack(draft.Diagram), 120, 7, 44, 22);
-        PitAction(canvas, "设备库   " + (DeviceMap.Supported.Count(Work.Has) + Work.Hardware.Ports.Length), LibraryPanel, 1140, 34, 173, 41);
-        PitAction(canvas, "＋  添加设备", AddDevice, 1330, 31, 228, 47, true);
+        Identify(PitAction(canvas, "设备库", LibraryPanel, 1140, 34, 173, 41), "device-library");
+        Identify(PitAction(canvas, "＋  添加设备", AddDevice, 1330, 31, 228, 47, true), "add-device");
         if (draft.Diagram) DrawBoard();
         else RoleRail();
         if (draft.Diagram && editingSource != null) SourceInspector(editingSource);
@@ -227,19 +304,52 @@ internal sealed partial class MainWindow
 
     private void LibraryPanel()
     {
-        var dialog = Dialog("设备库  /  已添加的来源", 612, 424);
+        var dialog = Dialog("设备库  /  在线和已添加的设备", 678, 496);
         var body = (Canvas)dialog.Content;
-        int y = 72;
-        foreach (var src in DeviceMap.Supported.Where(Work.Has))
+        var list = new StackPanel();
+        Add(body, Scroller(list), 24, 71, 634, 285);
+        Canvas Row(string title, string subtitle)
         {
-            Add(body, Text(DeviceName(src), 17, strong: true), 26, y, 405, 28);
-            Add(body, Text(Capabilities(src), 14, colors.Muted), 26, y + 28, 405, 25);
-            PitAction(body, "移除", () => { dialog.Close(); RemoveDevice(src); }, 457, y, 127);
-            y += 68;
+            var row = new Canvas { Height = 66 };
+            list.Children.Add(row);
+            var name = Text(title, 17, strong: true);
+            name.TextWrapping = TextWrapping.NoWrap;
+            name.ToolTip = name.Text;
+            Add(row, name, 2, 1, 390, 28);
+            Add(row, Text(subtitle, 14, colors.Muted), 2, 29, 394, 26);
+            return row;
         }
-        PitAction(body, "串口、HID 与本机桥接  /  " + Work.Hardware.Ports.Length + " 台  ›",
-            () => { dialog.Close(); PortsPanel(); }, 26, 288, 558);
-        Add(body, Text("这里不连接硬件。先保存登记，再到底座读取外设身份。", 15, colors.Muted), 26, 352, 556, 52);
+        if (HasBoard)
+        {
+            var row = Row("MatrixGyro · 开发板", BoardStatus + (MatrixHub.Selected(Work) is { } selected ? $"  ·  {MatrixHub.AxisName(selected.Input)}转向" : "  ·  未分配"));
+            PitAction(row, "转向", () => { dialog.Close(); AssignMatrixSteering(); }, 398, 6, 97, 40);
+            PitAction(row, "连接", () => { dialog.Close(); OpenMatrix(); }, 505, 6, 97, 40);
+        }
+        foreach (var pin in visiblePins.Where(p => p.Kind != Source.External))
+        {
+            var src = pin.Kind;
+            var pad = src == Source.Pad ? pin.Controller ?? Work.SelectedPad : null;
+            bool saved = pad == null ? Work.Has(src) : Work.SavedPads.Any(pad.Matches);
+            var row = Row(PinName(pin), PinStatus(pin) + "  ·  " + (pin.Controller == null ? Capabilities(src) : saved ? "已添加 · 未选用" : "可添加"));
+            PitAction(row, !saved ? "添加" : pin.Controller == null ? "编辑" : "选用",
+                () => { dialog.Close(); EditDevice(src, pad); }, 398, 6, 97, 40);
+            if (saved) PitAction(row, "移除", () => { dialog.Close(); RemoveDevice(src, pad); }, 505, 6, 97, 40);
+        }
+        foreach (var port in Work.Hardware.Ports.Where(p => p.Type != "matrix" && !IsMatrixPort(p)))
+        {
+            string details = port.Identity == null ? "待识别轴和按键" : port.Identity.Id;
+            var row = Row(PortName(port), (livePorts.Contains(port) ? "在线" : "离线") + "  ·  " + details);
+            PitAction(row, "管理端口", () => { dialog.Close(); PortsPanel(); }, 398, 6, 204, 40);
+        }
+        if (list.Children.Count == 0) list.Children.Add(Text("还没有添加设备。", 16, colors.Muted));
+        PitAction(body, "添加设备", () => { dialog.Close(); AddDevice(); }, 25, 372, 162);
+        PitAction(body, HasBoard ? "配置开发板转向" : "添加开发板", () =>
+        {
+            dialog.Close();
+            if (HasBoard) AssignMatrixSteering(); else AddMatrixToDraft();
+        }, 195, 372, 219);
+        PitAction(body, "管理外设端口", () => { dialog.Close(); PortsPanel(); }, 422, 372, 230);
+        Add(body, Text("已添加的设备离线时仍可配置。保存分配后，连接设备再启动。", 14, colors.Muted), 26, 440, 624, 41);
         dialog.ShowDialog();
     }
 
@@ -298,6 +408,8 @@ internal sealed partial class MainWindow
     }
     private string Description(Role role)
     {
+        if (role == Role.Steering && MatrixHub.Selected(Work) is { } axis)
+            return $"MatrixGyro · {MatrixHub.AxisName(axis.Input)} → vJoy X";
         if (Work[role] == Source.None) return role == Role.Auxiliary ? AuxiliarySummary(Work) : role == Role.Steering ? "请选择来源" : "未分配";
         string src = Work[role] == Source.External ? string.Join(" + ", Work.Hardware.Routes.Where(r => r.Role == role)
             .Select(b => b.Device == Link.XInput ? "手柄扳机" : b.Device).Distinct()) : DeviceName(Work[role]);
@@ -309,12 +421,17 @@ internal sealed partial class MainWindow
     private void RefreshDevices(Telemetry view)
     {
         if (page != "devices" || draft == null) return;
+        if (!verifying && IsEnabled && cancelPointer == null)
+        {
+            if (portsChanged || shownSources != CurrentSources()) { Rebuild(); return; }
+        }
+        Set(sessionCaption, ScanCaption("在线和已添加的设备都可分配，离线也能保存。"));
         bool stale = !ReferenceEquals(draft.Original, Map);
         saveDraft.IsEnabled = draft.Dirty && !stale && draft.Error == null && !Locked;
         foreach (var (role, label, changed, incomplete) in roleStatus)
         {
-            var state = RoutingDraft.State(Work, role, view, phoneHost?.Connected == true, phoneHost?.HasPaired == true);
-            if (changed) state = ("草稿", "warn");
+            var state = RoleConnection(Work, role, view);
+            if (changed && state.Label.Length <= 4) state = ("草稿 · " + state.Label, "warn");
             if (incomplete) state = (draft.Diagram ? "待连线" : "分配不完整", "bad");
             Set(label, state.Label, StateBrush(state.Tone));
         }
@@ -322,7 +439,9 @@ internal sealed partial class MainWindow
             Locked ? "可编辑草稿。保存前请在底座停止并关闭配对，返回这里继续。" :
             wire != null ? "已选  " + PinName(wire) + "   →   选择高亮的兼容通道。再点来源或取消可退出。" :
             draft.Error ?? (store.InvalidDevices ? "原设备配置无效，未启用。请重新分配并确认保存。" :
-            (Work.UsesPad ? "需一只 XInput 手柄" : "无需 XInput 手柄") + (Work.CanStart ? "" : "   ·   尚未指定转向"));
+            (MatrixHub.Steering(Work) ? "MatrixGyro · " + BoardStatus + "   /   " : "") +
+            (Work.UsesPad ? "手柄  " + Work.PadName + (shownSources.Online.HasFlag(Source.Pad) ? "" : " · 离线") : "无需 XInput 手柄") +
+            (Work.CanStart ? "" : "   ·   尚未指定转向"));
         Set(draftNote, (historyCue == null ? "" : historyCue + "   ·   ") + (draft.Dirty ? "●  草稿未保存" : "当前生效") + "   /   " + note,
             draft.Error != null || store.InvalidDevices ? colors.Bad : Locked || draft.Dirty ? colors.Warm : colors.Muted);
     }

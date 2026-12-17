@@ -12,7 +12,8 @@ internal sealed record Telemetry(string Message, int Stage = 0, bool Running = f
     double OutputRate = 0, string Game = "", string Foreground = "", long FrameAt = 0,
     bool Recenter = false, bool ResumePending = false, uint Buttons = 0,
     bool MotionReady = false, bool PadReady = false, bool Ambiguous = false,
-    double? Preview = null, double OutputMs = -1, string CenterHint = null, int CenterEpoch = 0, string ExternalIssue = null, bool GripEnabled = false, double SentTurn = 0)
+    double? Preview = null, double OutputMs = -1, string CenterHint = null, int CenterEpoch = 0, string ExternalIssue = null, bool GripEnabled = false, double SentTurn = 0,
+    string CenterNotice = null)
 {
     internal double DisplayAngle => Preview ?? Angle;
 }
@@ -27,7 +28,7 @@ internal sealed record StopReport(bool Neutral, bool Service, bool Released, str
 internal sealed class Engine
 {
     internal readonly RaceHub Race = new();
-    private readonly ConcurrentQueue<string> requests = new();
+    private readonly ConcurrentQueue<(string Command, long ZeroAt)> requests = new();
     private CancellationTokenSource cancellation;
     private Task<StopReport> worker;
     private Telemetry state = new("体感服务未启动。");
@@ -36,7 +37,7 @@ internal sealed class Engine
     internal bool Busy => worker is { IsCompleted: false };
 
     internal void SetRouting(Routing rules) => Volatile.Write(ref routing, rules);
-    internal void Request(string command) { if (Busy) requests.Enqueue(command); }
+    internal void Request(string command, long zeroAt = 0) { if (Busy) requests.Enqueue((command, zeroAt)); }
 
     private readonly CenterMailbox remote = new();
     internal void RequestCenter(RemoteCenter press)
@@ -53,7 +54,7 @@ internal sealed class Engine
         cancellation?.Dispose();
         cancellation = new CancellationTokenSource();
         CancellationToken token = cancellation.Token;
-        Publish(new("正在准备体感服务…", Running: true));
+        Publish(new("正在连接输入设备…", Running: true));
         worker = Task.Run(() =>
         {
             try { return Run(wireless, setup ?? ChannelSetup.Default, token); }
@@ -109,7 +110,11 @@ internal sealed class Engine
 
             var phone = motion as PhoneInput;
             var absolute = source as AbsoluteSource;
-            var session = new DriveSession(phone != null, absolute != null);
+            bool stick = setup.Steering == ChannelSetup.LeftStick;
+            var session = new DriveSession(phone != null, absolute != null,
+                external?.MatrixSteering == true ? external.CenterMatrix : null);
+            string centerNotice = null;
+            long noticeUntil = 0;
             using var race = Race.Run(() => State, token, mixer.GripSlot);
             var foreground = new Foreground();
             Func<string> foregroundExecutable = foreground.Executable;
@@ -140,6 +145,8 @@ internal sealed class Engine
                     checkAt = now + Stopwatch.Frequency / 5;
                 }
                 bool connected = mixer.Read(Stopwatch.GetTimestamp(), out var pad, out bool ambiguous);
+                if (setup.Gamepad != null && mixer.PadLost)
+                    throw new UserIssue($"{setup.Gamepad.Label} 已断开，输出已停止。请重新连接并启动，槽位变化时请重新扫描。");
                 if (Race.Armed && mixer.GripSlot < 0) Race.Disarm();
                 bool newSample = false;
                 if (!motion.Drain(frame =>
@@ -165,8 +172,9 @@ internal sealed class Engine
                     Diagnostics.Write($"input ready={fresh} motionAgeMs={age:F0} pad={connected} ambiguous={ambiguous} stage={session.Stage}");
                     wasFresh = fresh;
                 }
-                while (requests.TryDequeue(out string request))
+                while (requests.TryDequeue(out var queued))
                 {
+                    string request = queued.Command;
                     remote.Cancel();
                     if (request == "retry-external" && external != null && !connected)
                     {
@@ -175,7 +183,15 @@ internal sealed class Engine
                     }
                     else if (request == "calibrate") session.StartCalibration(now, fresh);
                     else if (request == "cancel") session.CancelCalibration();
-                    else if (request == "center") session.Center(fresh, pad);
+                    else if (request == "center")
+                    {
+                        session.Center(fresh, pad, queued.ZeroAt);
+                        if (external?.MatrixSteering == true)
+                        {
+                            centerNotice = session.Message;
+                            noticeUntil = now + 2 * Stopwatch.Frequency;
+                        }
+                    }
                 }
                 remote.Process(session, now, fresh, pad);
                 session.CheckCalibration(now);
@@ -195,6 +211,9 @@ internal sealed class Engine
                 // Tuning changes may be previewed immediately but must not step the
                 // virtual wheel while negotiating a turn or holding a control.
                 tuning = GameProfile.ForOutput(tuning, profile, session.Angle, pad, fresh);
+                // The stick spans the full profile range, even in a 360° or 540° game.
+                double scale = stick ? rules.StickScale(tuning) : 1;
+                double angle = session.Angle * scale;
                 bool live = profile is not null && (external == null || previouslySent || pad.Buttons == 0) && session.MaySend(fresh, pad);
                 if (external != null && !fresh) external.Reset();
                 if (!live)
@@ -211,7 +230,7 @@ internal sealed class Engine
                 }
                 else
                 {
-                    double turn = tuning.Output(session.Angle);
+                    double turn = tuning.Output(angle);
                     if (output is null)
                     {
                         Diagnostics.Write("acquiring vJoy device");
@@ -231,10 +250,11 @@ internal sealed class Engine
                 }
                 double inputHz = inputRate.Measure(now);
                 double outputHz = outputRate.Measure(now);
-                Publish(new Telemetry(session.Message, session.Stage, true, live, fresh, session.Angle,
+                Publish(new Telemetry(session.Message, session.Stage, true, live, fresh, angle,
                     pad.Throttle, pad.Brake, session.IsFresh(now) ? inputHz : 0, live ? outputHz : 0, nextId, name, session.Latest.At,
                     session.Recenter, session.ResumePending, pad.Buttons, session.IsFresh(now), connected && !ambiguous, ambiguous,
-                    session.IsFresh(now) ? session.Preview : null, outputMs, session.CenterGate(fresh, pad), session.CenterEpoch, external?.Problem, rules.WantsGrip(profile), live ? previousTurn : 0));
+                    session.IsFresh(now) ? session.Preview * scale : null, outputMs, session.CenterGate(fresh, pad), session.CenterEpoch, external?.Problem, rules.WantsGrip(profile), live ? previousTurn : 0,
+                    now < noticeUntil ? centerNotice : null));
                 if (phone != null) phone.WaitForUpdate();
                 else token.WaitHandle.WaitOne(2);
             }
@@ -307,15 +327,19 @@ internal sealed class DriveSession
     internal string Message { get; private set; } = "手柄可用后，先做手持校准。";
     private readonly PhoneWheel phoneWheel;
     private readonly bool absolute;
+    private readonly Func<bool,string> matrixCenter;
+    private long ignoreThrough;
     private double absoluteAngle;
-    internal DriveSession(bool usePhone = false, bool useAbsolute = false)
+    internal DriveSession(bool usePhone = false, bool useAbsolute = false, Func<bool,string> matrixCenter = null)
     {
+        this.matrixCenter = matrixCenter;
         if (useAbsolute)
         {
             absolute = true;
             Stage = 3;
             Recenter = true;
-            Message = "外设绝对轴：摆正至中心 ±3°、松开输入后回中。";
+            Message = matrixCenter == null ? "外设绝对轴：摆正至中心 ±3°、松开输入后回中。" :
+                "点「归零」将当前角度设为正中。松开输入后可输出。";
             return;
         }
         if (!usePhone) return;
@@ -329,7 +353,7 @@ internal sealed class DriveSession
     internal double? Preview => absolute && Stage != 4 ? absoluteAngle : phoneWheel is { Centered: false } && Latest.At != 0 ? phoneWheel.Preview : null;
     internal bool AcceptAbsolute(Frame frame, double degrees)
     {
-        if (!absolute || frame.At <= Latest.At || !double.IsFinite(degrees)) return false;
+        if (!absolute || frame.At <= Latest.At || frame.At <= ignoreThrough || !double.IsFinite(degrees)) return false;
         if (Latest.At != 0 && Frame.Seconds(frame.At, Latest.At) >= .20) Lost("外设转角中断，请重新回中。");
         Latest = frame;
         absoluteAngle = degrees;
@@ -503,15 +527,29 @@ internal sealed class DriveSession
     {
         if (!fresh) return "input";
         if (Stage < 3) return "calibrate";
+        if (matrixCenter != null) return matrixCenter(false);
         if (pad.Throttle > 3 || pad.Brake > 3 || phoneWheel != null && pad.Buttons != 0) return "release";
         if (absolute && (Math.Abs(absoluteAngle) > 3 || !InputsReleased(pad))) return "release";
         if (phoneWheel is { Mounted: false }) return "mount";
         return phoneWheel is { Stable: false } ? "moving" : "ready";
     }
 
-    internal bool Center(bool fresh, Pad pad)
+    internal bool Center(bool fresh, Pad pad, long zeroAt = 0)
     {
-        if (absolute)
+        if (matrixCenter != null)
+        {
+            // The local UI already changed the sensor origin under its lock.
+            // Do not zero again here and lose the first movement after the click.
+            string source = matrixCenter(zeroAt == 0);
+            ignoreThrough = zeroAt == 0 ? Stopwatch.GetTimestamp() : zeroAt;
+            if (Latest.At <= ignoreThrough) absoluteAngle = 0;
+            if (!fresh || source != "ready")
+            {
+                Lost("已重置零点，等待有效输入。");
+                return false;
+            }
+        }
+        else if (absolute)
         {
             if (!fresh || !InputsReleased(pad) || Math.Abs(absoluteAngle) > 3)
             { Message = "请摆正绝对轴至中心 ±3° 并松开输入。"; return false; }
@@ -527,7 +565,7 @@ internal sealed class DriveSession
         Stage = 4;
         Recenter = ResumePending = waitingForMotionCenter = false;
         gate.Reset();
-        Message = "已回中。白名单游戏进入前台时启用方向盘。";
+        Message = matrixCenter != null ? "已将当前位置设为 0°。" : "已回中。白名单游戏进入前台时启用方向盘。";
         return true;
     }
 

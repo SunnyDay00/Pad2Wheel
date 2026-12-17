@@ -42,11 +42,13 @@ internal sealed record Descriptor(int Version, string Id, Axis[] Axes, string[] 
     }
 }
 internal sealed record Report(long Seq, double[] Axes, int[] Buttons, double? Ms = null);
-internal sealed record Port(string Type, string Address, Descriptor Identity = null)
+internal sealed record Port(string Type, string Address, Descriptor Identity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SteeringAxis Mount = null)
 {
-    internal bool Valid => (Identity == null || Identity.Valid) && Address != null && (Type switch
+    internal bool Valid => (Mount == null || Type == "matrix" && Mount.Valid) &&
+        (Identity == null || Identity.Valid) && Address != null && (Type switch
     {
-        "matrix" => Address == "MatrixGyro" && MatrixHub.Identity.Matches(Identity),
+        "matrix" => Address == "MatrixGyro" && MatrixHub.DescriptorFor(Mount).Matches(Identity),
         "pipe" => Descriptor.KeyOk(Address),
         "com" => Regex.IsMatch(Address, @"\ACOM[1-9][0-9]{0,3}\z"),
         "hid" => Address.Length == 32 && Address.All(char.IsAsciiHexDigit),

@@ -33,6 +33,8 @@ internal sealed partial class MainWindow
         }
         var cancel = PitAction(board, "取消连线", () => { wire = null; Rebuild(); }, 303, 18, 128, 38);
         cancel.Visibility = wire == null ? Visibility.Hidden : Visibility.Visible;
+        if (!HasBoard && wire == null)
+            Identify(PitAction(board, "＋ 添加开发板", AddMatrixToDraft, 296, 18, 148, 38), "wire-add-matrix");
         var routes = RoutingDraft.Sockets;
         var stack = new StackPanel();
         var scroll = Scroller(stack);
@@ -67,8 +69,7 @@ internal sealed partial class MainWindow
         double restoreOffset = sourceOffset;
         scroll.ScrollChanged += (_, _) => { if (scroll.IsLoaded) sourceOffset = scroll.VerticalOffset; Draw(); };
         scroll.Loaded += (_, _) => scroll.ScrollToVerticalOffset(restoreOffset);
-        var pins = RoutingDraft.Pins(Work).ToArray();
-        foreach (var group in pins.GroupBy(NodeKey))
+        foreach (var group in visiblePins.GroupBy(NodeKey))
         {
             var key = group.Key;
             var list = group.ToArray();
@@ -77,16 +78,20 @@ internal sealed partial class MainWindow
             var source = new Canvas { Height = 86 };
             stack.Children.Add(source);
             Pin pin = sourceSelections.TryGetValue(key, out var existing) && list.Contains(existing) ? existing : list[0];
+            if (pin.IsMatrix)
+                pin = wire?.IsMatrix == true ? wire : Pin.Matrix(MatrixHub.Selected(Work)?.Input ??
+                    (MatrixHub.Mount(Work) == null ? MatrixHub.DefaultAxis : MatrixHub.Mixed));
             bool selectedPin = wire == pin;
-            string text = pin.Kind == Source.External ? Short(pin.Device == Link.XInput ? "XInput 手柄" : pin.Device, 20) : DeviceName(pin.Kind);
+            string text = Short(key == "@Pad" ? Work.PadName : pin.IsMatrix ? "MatrixGyro 开发板" :
+                pin.Kind == Source.External ? pin.Device : PinName(pin), 20);
             var node = PitAction(source, text, () => { }, 0, 0, 277, list.Length > 1 ? 36 : 67);
             Identify(node, "pin-" + key);
             node.Template = SocketFrame;
             node.Background = colors.Recess;
             node.PreviewKeyDown += (_, e) => { if (e.Key == Key.F2) { e.Handled = true; ShowSource(pin); } };
 
-            node.ToolTip = "点选或拖至目标，F2 编辑  /  " + PinName(pin);
-            AutomationProperties.SetName(node, PinName(pin));
+            node.ToolTip = PinName(pin) + " · " + PinStatus(pin) + "  /  点选或拖至目标，F2 编辑";
+            AutomationProperties.SetName(node, PinName(pin) + " · " + PinStatus(pin));
             var face = new Canvas { Width = 258, Height = list.Length > 1 ? 32 : 62 };
             var icon = key switch
             {
@@ -100,12 +105,13 @@ internal sealed partial class MainWindow
             {
                 string description = pin.Kind switch
                 {
-                    Source.Pad => "扳机 · 按键",
+                    Source.External when pin.IsMatrix => "体感转向",
+                    Source.Pad => "左摇杆 · 扳机 · 按键",
                     Source.G7 => "2.4G 体感",
                     Source.Phone => "转向 · 仪表",
                     _ => pin.Input + (pin.Axis ? " · 轴" : " · 键")
                 };
-                Add(face, Text(Short(description, 19), 13, colors.Muted), 42, 33, 190, 24);
+                Add(face, Text(PinStatus(pin) + " · " + Short(description, 16), 13, PinOnline(pin) ? colors.Muted : colors.Warm), 42, 33, 190, 24);
             }
             var port = new System.Windows.Shapes.Ellipse { Fill = selectedPin ? colors.Accent : colors.Panel, Stroke = colors.Accent, StrokeThickness = 2.5 };
             Add(face, port, 235, face.Height / 2 - 8, 16, 16);
@@ -117,8 +123,10 @@ internal sealed partial class MainWindow
 
             if (list.Length > 1)
             {
-                string portName = pin.Kind == Source.External ? pin.Input + (pin.Axis ? "  轴" : "  键") : "扳机与按键";
-                var choose = PitAction(source, Short(portName, 20) + "    ▾", () => { }, 0, 36, 277, 34);
+                string portName = pin.IsMatrix ? MatrixHub.AxisName(pin.Input) :
+                    pin.Kind == Source.External ? pin.Input + (pin.Axis ? "  轴" : "  键") : "左摇杆、扳机与按键";
+                var choose = PitAction(source, PinStatus(pin) + " · " + Short(portName, 16) + "    ▾", () => { }, 0, 36, 277, 34);
+                if (pin.IsMatrix) Identify(choose, "wire-matrix-axis");
 
                 choose.Click += (_, _) => PinMenu(choose, list, p =>
                 {
@@ -142,9 +150,15 @@ internal sealed partial class MainWindow
             node.Click += (_, _) => Select();
             WirePointer(board, ghost, node, port, pin, dropZones, Select, hint);
         }
-        if (locations.Count == 0) stack.Children.Add(Text("请先添加设备。\n外设需在底座确认身份。", 16, colors.Muted));
-        foreach (var p in Work.Hardware.Ports.Where(p => p.Identity == null))
-            stack.Children.Add(Text(PortName(p) + "  ·  待底座识别", 15, colors.Warm));
+        foreach (var p in Work.Hardware.Ports.Where(p => p.Identity == null && !IsMatrixPort(p)))
+        {
+            var pending = Action(PortName(p) + (livePorts.Contains(p) ? " · 在线" : " · 离线") + " · 待识别  ›", PortsPanel);
+            pending.Height = 56;
+            pending.Margin = new Thickness(0, 0, 14, 12);
+            pending.ToolTip = "尚未读取轴和按键。MatrixGyro 请在开发板面板中连接串口。";
+            stack.Children.Add(pending);
+        }
+        if (stack.Children.Count == 0) stack.Children.Add(Text("请先添加设备。离线也可以连线。", 16, colors.Muted));
         var merge = new Canvas { IsHitTestVisible = false };
         if (expanded) { Add(board, merge, 0, 0, 1516, 601); Grow(merge); }
         reflow += extra => { vertical = extra; Draw(); };
@@ -207,7 +221,8 @@ internal sealed partial class MainWindow
             roleStatus.Add((role, status, changed, role == Role.Pedals && draft.Error != null && origins.Length == 0));
             if (beforeEdit != null && routes[n].Changed(beforeEdit, Work)) CueRoute(panel, -21, 15, 26, 26, true);
             Add(panel, status, 133, 6, 128, 23);
-            string origin = src == Source.External ? string.Join("   ", bindings.Select(b => b.Device + " / " + b.Input + (b.Reverse ? " 反向" : "") +
+            string origin = src == Source.External ? string.Join("   ", bindings.Select(b => b.Device + " / " +
+                (b.Device == MatrixHub.Identity.Id ? MatrixHub.AxisName(b.Input) : b.Input) + (b.Reverse ? " 反向" : "") +
                 (role is Role.Buttons or Role.Auxiliary ? " → 键 " + b.Output : ""))) :
                 src == Source.None ? role == Role.Auxiliary ? AuxiliarySummary(Work) : "未分配" : DeviceName(src) +
                 (role == Role.Pedals ? slot == 1 ? " / RT" : " / LT" : "");

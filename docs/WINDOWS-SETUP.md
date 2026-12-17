@@ -1,6 +1,6 @@
 # Pad2Wheel · Windows 初次使用
 
-Matrix.2 完整试用 ZIP 无需编译或安装主程序。另装 vJoy，完整解压后运行 Pad2Wheel.exe，在首页通过 USB 首次刷机，再用 BLE 连接、校准并回中。详见 [Matrix 指南](../Matrix指南.md)。Git 源码不含可执行文件。
+Matrix.3 的 Windows x64 完整包已包含运行库。单独安装 vJoy 后，将压缩包解压到新目录，运行 Pad2Wheel.exe。在「开发板 · 串口与蓝牙」中选串口或蓝牙，首帧即可预览，点击「当前位置归零」立即设定中位。首次刷机、备份和连接步骤见同目录的《Matrix指南.md》。
 
 ## 启动和检查
 
@@ -32,8 +32,8 @@ Matrix.2 完整试用 ZIP 无需编译或安装主程序。另装 vJoy，完整�
 
 每次写入或还原前，原始字节另存于 %LOCALAPPDATA%\OpenBot\G7ProWheel\V1\game-history，按目标路径区分。点“浏览备份与还原”，选择原路径及恢复时间，核对差异。还原会恢复整个文件而不只是轴。原路径的旧版 .g7pro.bak 仍可选；无历史摘要的旧备份请额外核对。快照可能包含个人设置，不要公开。
 
-## Matrix.2 升级说明
+## Matrix.3 升级说明
 
 请安全退出旧版并解压至新目录，运行根目录 Pad2Wheel.exe。请勿覆盖安装或单独改名。重新创建桌面快捷方式，将第三方启动器、开机启动项及按路径放行的系统规则指向这个新入口。HidHide 用户先在 Applications 中确认允许新程序的完整路径读取手柄，再启用隐藏。验证新版本后按需移除旧路径。游戏白名单仍指向游戏本身，不要添加底座。新旧底座及体感服务进程均排除在游戏匹配之外。
 
-保留原配置目录 %LOCALAPPDATA%\OpenBot\G7ProWheel\V1 和 G7Pro.Motion.exe，后者供旧 G7 专用服务按既有安装名称查找和清理。Matrix + Xbox 模式无需手动启动该服务。本次固件未变，已刷此前 MatrixGyro 的设备不用重刷。
+保留原配置目录 %LOCALAPPDATA%\OpenBot\G7ProWheel\V1 和 G7Pro.Motion.exe，后者供旧 G7 专用服务按既有安装名称查找和清理。Matrix + Xbox 模式无需手动启动该服务。仅使用蓝牙时，原 14 字节版固件仍可用。要通过 USB 接收陀螺仪数据，需使用支持 MGY1 的双路固件。

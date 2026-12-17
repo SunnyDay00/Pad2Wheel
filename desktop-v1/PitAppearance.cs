@@ -25,7 +25,7 @@ internal sealed partial class MainWindow
         var menu = Dialog("外观", 750, 182);
         if (verifying && IsVisible) menu.Owner = this;
         var body = (Canvas)menu.Content;
-        Add(body, Text(colors.Palette.Label, 14, colors.Muted, align: TextAlignment.Right), 339, 19, 335, 27);
+        Add(body, Text(colors.Palette.Label, 14, colors.Muted, align: TextAlignment.Right), 298, 16, 335, 27);
         PitPalette selection = null;
         AppearanceOptions(body, 69, option => { selection = option; menu.Close(); });
         menu.ShowDialog();

@@ -13,24 +13,35 @@ internal sealed partial class MainWindow
     private static string Short(string value, int n = 18) => value.Length <= n ? value : value[..(n - 5)] + "…" + value[^4..];
     private static string PortName(Port p) => p.Type switch
     {
-        "matrix" => "MatrixGyro BLE", "com" => p.Address, "hid" => "HID " + p.Address[..6], _ => "本机桥接 " + Short(p.Address)
+        "matrix" => "MatrixGyro · 串口 / 蓝牙", "com" => p.Address, "hid" => "HID " + p.Address[..6], _ => "本机桥接 " + Short(p.Address)
     };
     private static string AuxiliarySummary(DeviceMap map) =>
         map.Buttons == Source.None ? "未分配" : "沿用主按键";
 
     private string Assignment(Role role)
     {
+        if (role == Role.Steering && MatrixHub.Selected(Map) is { } turn)
+            return $"MatrixGyro · {MatrixHub.AxisName(turn.Input)} → vJoy X";
         if (Map[role] == Source.External)
             return string.Join(" + ", Map.Hardware.Routes.Where(r => r.Role == role)
                 .Select(r => r.Device == Link.XInput ? "手柄扳机" : Short(r.Device, 14)).Distinct());
         if (role == Role.Auxiliary) return AuxiliarySummary(Map);
-        return Map[role] == Source.None && role != Role.Steering ? "关闭" : DeviceName(Map[role]);
+        if (Map[role] == Source.Pad && role == Role.Steering) return Map.PadName + " / 左摇杆";
+        return Map[role] == Source.None && role != Role.Steering ? "关闭" : DeviceName(Map[role], Map);
     }
     private ComboBox Choices(string[] names, int index = 0)
     {
         var combo = new ComboBox { ItemsSource = names, SelectedIndex = index, FontSize = 14,
             Foreground = System.Windows.Media.Brushes.Black, VerticalContentAlignment = VerticalAlignment.Center };
         return combo;
+    }
+
+    private void RegisterPort(Port port)
+    {
+        if (!port.Valid || Work.Hardware.Ports.Length >= 8 ||
+            Work.Hardware.Ports.Any(p => p.Type == port.Type && p.Address.Equals(port.Address, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("请检查名称、重复地址或数量。桥接名称只用英文字母、数字、点、短横线与下划线。");
+        Stage(Work.Register([..Work.Hardware.Ports, port]));
     }
 
     // Registration never opens a serial stream. The Home probe is the explicit
@@ -50,9 +61,7 @@ internal sealed partial class MainWindow
         Add(body, Action("登记", () =>
         {
             var port = selector.SelectedIndex == 0 ? new Port("pipe", address.Text.Trim()) : options[selector.SelectedIndex-1].Port;
-            var next = Work.Register([..Work.Hardware.Ports, port]);
-            if (next.Hardware.Ports.Any(p=>!p.Valid) || next.Hardware.Ports.Length>8 || Work.Hardware.Ports.Any(p=>p.Type==port.Type&&p.Address.Equals(port.Address,StringComparison.OrdinalIgnoreCase))) { Banner("请检查名称、重复地址或数量。桥接名称只用英文字母、数字、点、短横线与下划线。"); return; }
-            Stage(next);
+            RegisterPort(port);
             window.Close();
         }, true), 580, 112, 145, 40);
         Add(body, Text("桥接填名称，不填路径。仅选择信任的设备；不自动扫描串口内容。", 14, colors.Muted), 24, 166, 700, 38);
@@ -103,7 +112,7 @@ internal sealed partial class MainWindow
         }
         var window = Dialog("外设连接与行程校准", 746, 495);
         var body = (Canvas)window.Content;
-        var ports = Map.Hardware.Ports;
+        var ports = Map.Hardware.Ports.Where(p => !IsMatrixPort(p)).ToArray();
         var select = Choices(ports.Select(p => PortName(p) + "  ·  " + (p.Identity == null ? "尚未识别" : Short(p.Identity.Id))).ToArray());
         Add(body,select,24,75,465,42);
         var status = Text("选择后点连接。仅预览，不向游戏发送输入。", 16, colors.Ready);
@@ -157,7 +166,8 @@ internal sealed partial class MainWindow
         Add(body,Action("确认身份并保存", () =>
         {
             if (active?.Read(Stopwatch.GetTimestamp()) == null) { Banner("尚未收到有效数据。"); return; }
-            var next = Map.Register(ports.Select((p,i)=>i==select.SelectedIndex?p with { Identity=active.Identity }:p).ToArray());
+            var selectedPort = ports[select.SelectedIndex];
+            var next = Map.Register(Map.Hardware.Ports.Select(p => p == selectedPort ? p with { Identity=active.Identity } : p).ToArray());
             if (collect)
             {
                 var routes = next.Rig.Routes.Select(r => r.Device == active.DeviceId && range.TryGetValue(r.Input, out var span) &&

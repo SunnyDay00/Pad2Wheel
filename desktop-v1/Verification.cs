@@ -34,6 +34,7 @@ internal static partial class Verification
             TestDiagnostics(scratch, checks);
 
             var demo = new Profiles(Path.Combine(scratch, "render"));
+            demo.SaveDevices(DeviceMap.Default);
             var window = new MainWindow(demo, forVerification: true);
             var health = new Telemetry("已回中", 4, true, true, true, -450, 166, 64, 61.2, 61.2,
                 "fh4", "forzahorizon4.exe", Stopwatch.GetTimestamp());

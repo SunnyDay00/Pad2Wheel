@@ -7,15 +7,16 @@ namespace G7Pro;
 
 // 多源输入的四个通道。转向、踏板、按键各自可以换来源，最后由 InputMixer 拼成一份手柄快照，
 // 交给 DriveSession 做校准、断流保护和接通门槛。仪表盘只读状态，不参与输出，第 1 阶段接入。
-// 默认仍为 G7 Pro 全套；手机仅在显式配对时启用。
+// G7 Pro 预设供旧配置使用。新用户先在设备页选来源，手机仅在显式配对时启用。
 internal sealed record ChannelSetup(
     string Steering = ChannelSetup.G7ProMotion,
     string Pedals = ChannelSetup.XInputTriggers,
     string Buttons = ChannelSetup.XInputButtons,
-    bool Dashboard = false, PhoneInput Phone = null, Rack Rig = null)
+    bool Dashboard = false, PhoneInput Phone = null, Rack Rig = null, GamepadDevice Gamepad = null)
 {
     internal const string Off = "off";
     internal const string PhoneMotion = "phone-imu";
+    internal const string LeftStick = "xinput-left-x";
     internal const string G7ProMotion = "g7pro-imu";
     internal const string XInputTriggers = "xinput-triggers";
     internal const string XInputButtons = "xinput-buttons";
@@ -59,10 +60,12 @@ internal interface IButtonSource
 // 合成层：每轮把踏板和按键两个通道读成一份 Pad。
 // 两个通道都在线才算手柄在线；任一通道认出多个设备都按「多个手柄」处理。
 // 离线通道的数值一律为 0，与 V1.3.1 读不到手柄时送出空手柄的做法一致。
-internal sealed class InputMixer(IPedalSource pedals, IButtonSource buttons, ExtensionBus bus = null, XInputPad routed = null)
+internal sealed class InputMixer(IPedalSource pedals, IButtonSource buttons, ExtensionBus bus = null, XInputPad routed = null,
+    AbsoluteSource stick = null)
 {
     internal ExtensionBus Bus => bus;
     internal int GripSlot => routed?.BoundSlot ?? -1;
+    internal bool PadLost => routed?.Lost == true;
     internal IPedalSource Pedals { get; } = pedals;
     internal IButtonSource Buttons { get; } = buttons;
 
@@ -72,6 +75,12 @@ internal sealed class InputMixer(IPedalSource pedals, IButtonSource buttons, Ext
         ButtonReading button = Buttons.Read(now);
         bool connected = pedal.Connected && button.Connected;
         ambiguous = pedal.Ambiguous || button.Ambiguous;
+        if (stick != null)
+        {
+            connected &= routed.ReadStick(now, out var position, out var conflict);
+            ambiguous |= conflict;
+            if (connected && !ambiguous) stick.Offer(now, position * XInputPad.StickRange / 2);
+        }
         pad = connected
             ? new Pad { Throttle = pedal.Throttle, Brake = pedal.Brake, Buttons = button.Buttons }
             : new Pad();
@@ -100,7 +109,7 @@ internal static class Channels
     {
         setup ??= ChannelSetup.Default;
         XInputPad pad = testPad;
-        XInputPad SharedPad() => pad ??= new XInputPad();
+        XInputPad SharedPad() => pad ??= setup.Gamepad?.CreateInput(GamepadDevice.Detect, Pad.ReadSlot) ?? new XInputPad();
 
         IPedalSource pedals = setup.Pedals switch
         {
@@ -115,20 +124,23 @@ internal static class Channels
             _ => throw new UserIssue($"不认识的按键来源：{setup.Buttons}。")
         };
         var bus = setup.Rig == null ? null : new ExtensionBus(setup.Rig, setup.Rig.Triggers ? SharedPad() : null, factory);
+        var stick = setup.Steering == ChannelSetup.LeftStick ? new AbsoluteSource(SharedPad()) : null;
         IMotionSource motion = (IMotionSource)bus?.Steering ?? setup.Steering switch
         {
             ChannelSetup.PhoneMotion when setup.Phone != null => setup.Phone,
+            ChannelSetup.LeftStick => stick,
             ChannelSetup.G7ProMotion => new G7ProMotionSource(wireless),
             _ => throw new UserIssue($"不认识的转向来源：{setup.Steering}。")
         };
-        return (motion, new InputMixer(pedals, buttons, bus, pedals is NoPedals && buttons is NoButtons && setup.Rig?.Triggers != true ? null : pad));
+        bool usesPad = stick != null || pedals is not NoPedals || buttons is not NoButtons || setup.Rig?.Triggers == true;
+        return (motion, new InputMixer(pedals, buttons, bus, usesPad ? pad : null, stick));
     }
 }
 
-// 一只 XInput 手柄同时供踏板和按键两个通道。同一轮里两个通道共用一次读取，
-// 保证扳机和按键来自同一时刻，也和 V1.3.1 每轮只读一次手柄相同。
+// 摇杆、扳机和按键共用同一轮读取，避免多个通道使用不同时间的手柄状态。
 internal sealed class XInputPad
 {
+    internal const double StickRange = 900;
     internal delegate bool Reader(out Pad pad, out bool ambiguous);
     private readonly Action bind;
     private readonly Reader read;
@@ -140,8 +152,8 @@ internal sealed class XInputPad
     internal XInputPad() : this(new Controller()) { }
     private XInputPad(Controller controller) : this(controller.Bind, controller.Read, () => controller.BoundSlot) { }
     private readonly Func<int> slot;
-    private bool lost;
-    internal int BoundSlot => bound && !lost ? slot?.Invoke() ?? -1 : -1;
+    internal bool Lost { get; private set; }
+    internal int BoundSlot => bound && !Lost ? slot?.Invoke() ?? -1 : -1;
 
     internal XInputPad(Action bind, Reader read, Func<int> slot = null)
     {
@@ -156,11 +168,22 @@ internal sealed class XInputPad
     internal IButtonSource Keys { get; }
     internal int Reads { get; private set; }
 
-    private void Open()
+    internal void Open()
     {
         if (bound) return;
         bind();
         bound = true;
+    }
+
+    internal bool ReadStick(long now, out double position, out bool conflict)
+    {
+        Poll(now);
+        conflict = ambiguous;
+        // Remove resting drift and rescale both halves to reach full lock.
+        const double deadzone = 0.10;
+        double x = latest.LeftX / (latest.LeftX < 0 ? 32768d : 32767d);
+        position = Math.Abs(x) <= deadzone ? 0 : Math.CopySign((Math.Abs(x) - deadzone) / (1 - deadzone), x);
+        return connected;
     }
 
     private void Poll(long now)
@@ -168,7 +191,7 @@ internal sealed class XInputPad
         if (now == readAt) return;
         readAt = now;
         connected = read(out latest, out ambiguous);
-        if (!connected || ambiguous) lost = true;
+        if (!connected || ambiguous) Lost = true;
         Reads++;
     }
 
