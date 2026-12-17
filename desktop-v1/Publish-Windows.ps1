@@ -32,6 +32,14 @@ foreach ($pack in $packs) {
                 if ($doc.Name -like 'LICENSE*') { $found = $true }
             }
         }
+        # This Windows SDK targeting pack ships its license URL in the NuGet manifest.
+        if (-not $found -and $parts[0] -eq 'Microsoft.Windows.SDK.NET.Ref') {
+            $manifest = Join-Path $path 'microsoft.windows.sdk.net.ref.nuspec'
+            if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+                [IO.File]::Copy($manifest, (Join-Path $notices 'Microsoft.Windows.SDK.NET.Ref.nuspec'))
+                $found = $true
+            }
+        }
         if ($found) { break }
     }
     if (-not $found) { throw "Missing package notice: $pack" }
